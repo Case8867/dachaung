@@ -1,0 +1,57 @@
+const config = require('../config');
+
+function request(path, method = 'GET', data, anonymous = false) {
+  const token = wx.getStorageSync('sessionToken');
+  if (!anonymous && !token) return Promise.reject(new Error('请先登录后重试'));
+  return new Promise((resolve, reject) => {
+    wx.request({
+      url: config.baseUrl + path, method, data,
+      header: { ...(token && !anonymous ? { Authorization: 'Bearer ' + token } : {}), 'Content-Type': 'application/json' },
+      success(res) {
+        if (res.statusCode >= 200 && res.statusCode < 300 && res.data && res.data.code === 0) resolve(res.data.data);
+        else reject(new Error((res.data && res.data.message) || '服务暂不可用'));
+      },
+      fail() { reject(new Error('网络连接失败，请稍后重试')); },
+    });
+  });
+}
+
+function validateOrder(order) {
+  if (!order.hospital || !order.department || !order.visitAt) return '请填写医院、科室和就诊时间';
+  const min = Number(order.budgetMin), max = Number(order.budgetMax);
+  if (!Number.isInteger(min) || !Number.isInteger(max) || min <= 0 || max < min) return '请填写正确的预算区间';
+  if (!Array.isArray(order.serviceItems) || !order.serviceItems.length) return '请至少选择一项服务';
+  return null;
+}
+
+function createOrder(order) {
+  const error = validateOrder(order);
+  return error ? Promise.reject(new Error(error)) : request('/orders', 'POST', order);
+}
+
+module.exports = {
+  request, validateOrder, createOrder,
+  bootstrap: (code) => request('/auth/wechat', 'POST', { code }, true),
+  listOrders: () => request('/orders'),
+  listAvailableOrders: () => request('/orders/available'),
+  getOrder: (id) => request('/orders/' + encodeURIComponent(id)),
+  acceptOrder: (id) => request('/orders/' + encodeURIComponent(id) + '/accept', 'POST'),
+  updateOrder: (id, data) => request('/orders/' + encodeURIComponent(id), 'PATCH', data),
+  cancelOrder: (id, reason) => request('/orders/' + encodeURIComponent(id) + '/cancel', 'POST', { reason }),
+  listRecords: () => request('/records'),
+  getRecord: (id) => request('/records/' + encodeURIComponent(id)),
+  createGrant: (recordId, data) => request('/records/' + encodeURIComponent(recordId) + '/grants', 'POST', data),
+  createRecord: (data) => request('/records', 'POST', data),
+  listReminders: () => request('/reminders'),
+  createReminder: (data) => request('/reminders', 'POST', data),
+  listFamily: () => request('/family'),
+  createFamilyInvite: (data) => request('/family/invitations', 'POST', data),
+  revokeGrant: (id) => request('/grants/' + encodeURIComponent(id) + '/revoke', 'POST'),
+  listMessages: () => request('/messages'),
+  submitReview: (orderId, data) => request('/orders/' + encodeURIComponent(orderId) + '/review', 'POST', data),
+  addServiceEvent: (orderId, data) => request('/orders/' + encodeURIComponent(orderId) + '/events', 'POST', data),
+  getGuideProfile: () => request('/guide/profile'),
+  saveGuideProfile: (data) => request('/guide/profile', 'PATCH', data),
+  getIncome: () => request('/guide/income'),
+  getGuideReviews: () => request('/guide/reviews'),
+};

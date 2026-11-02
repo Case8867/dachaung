@@ -1,0 +1,13 @@
+const store = require('../../utils/store'); const ui = require('../../utils/ui');
+Page({
+  data: { step: 1, demo: ui.demo, role: 'elder', busy: false, family: [], serviceItemsText: '陪同挂号', order: { patientId: '', patientName: '', hospital: '', department: '', visitAt: '', serviceItems: ['陪同挂号'], notes: '', budgetMin: '', budgetMax: '' }, date: '', time: '09:00', selected: { register: true, waiting: false, guidance: false } },
+  onLoad() { const today = new Date(); const date = [today.getFullYear(), String(today.getMonth()+1).padStart(2, '0'), String(today.getDate()).padStart(2, '0')].join('-'); this.setData({ role: ui.role(), minDate: date }); if (ui.role() === 'family') store.listFamily().then(family => this.setData({ family: family.filter(x => x.status === 'confirmed') })).catch(ui.notify); },
+  selectPatient(e) { const patient = this.data.family.find(x => x.id === e.currentTarget.dataset.id); if (patient) this.setData({ 'order.patientId': patient.id, 'order.patientName': patient.name }); },
+  input(e) { this.setData({ ['order.' + e.currentTarget.dataset.field]: e.detail.value }); },
+  pickDate(e) { this.setData({ date: e.detail.value, 'order.visitAt': e.detail.value + ' ' + this.data.time }); },
+  pickTime(e) { this.setData({ time: e.detail.value, 'order.visitAt': this.data.date + ' ' + e.detail.value }); },
+  toggle(e) { const key = e.currentTarget.dataset.key; const selected = { ...this.data.selected, [key]: !this.data.selected[key] }; const labels = { register: '陪同挂号', waiting: '候诊陪同', guidance: '检查引导' }; const serviceItems = Object.keys(selected).filter(k => selected[k]).map(k => labels[k]); this.setData({ selected, 'order.serviceItems': serviceItems, serviceItemsText: serviceItems.join('、') }); },
+  next() { const { step, order, role } = this.data; if (step === 1 && (!order.patientName.trim() || (role === 'family' && !order.patientId))) return ui.notify(new Error('请选择已确认的服务对象')); if (step === 2 && (!order.hospital.trim() || !order.department.trim() || !order.visitAt)) return ui.notify(new Error('请填写就诊信息')); if (step === 3 && !order.serviceItems.length) return ui.notify(new Error('请至少选择一项服务')); this.setData({ step: Math.min(step + 1, 4) }); },
+  previous() { this.setData({ step: Math.max(this.data.step - 1, 1) }); },
+  async submit() { if (this.data.busy) return; this.setData({ busy: true }); try { const order = await store.createOrder(this.data.order); wx.showToast({ title: ui.demo ? '已保存演示订单' : '发布成功' }); wx.redirectTo({ url: '/pages/detail/index?id=' + order.id }); } catch (error) { ui.notify(error); } finally { this.setData({ busy: false }); } },
+});

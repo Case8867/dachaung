@@ -1,0 +1,2 @@
+const store = require('../../utils/store'); const ui = require('../../utils/ui');
+Page({ data: { messages: [], loading: true, error: '', demo: ui.demo }, onShow() { ui.load(this, 'messages', store.listMessages); }, retry() { ui.load(this, 'messages', store.listMessages); }, open(e) { const target = e.currentTarget.dataset.target; if (typeof target === 'string' && /^\/pages\/(detail|records|reminders|family)\/index(?:\?|$)/.test(target)) ui.open(target); } });
