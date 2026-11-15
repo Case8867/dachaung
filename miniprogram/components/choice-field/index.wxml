@@ -1,0 +1,2 @@
+<text wx:if="{{label}}" class="label">{{label}}</text>
+<picker mode="selector" range="{{options}}" range-key="label" value="{{selected>=0?selected:0}}" disabled="{{disabled||!options.length}}" bindchange="choose"><view class="select {{display?'':'placeholder'}} {{disabled||!options.length?'disabled':''}}" hover-class="pressed"><text>{{display||placeholder}}</text><text class="arrow">⌄</text></view></picker>

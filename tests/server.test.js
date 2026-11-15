@@ -1,0 +1,107 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { existsSync, mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const factory = existsSync(join(__dirname, '../server/service.js')) ? require('../server/service') : {};
+const directory = {
+  hospitals: [{ id: 'h1', name: '核验医院', city: '北京市', departments: ['内科'] }, { id: 'h2', name: '另一医院', city: '上海市', departments: ['外科'] }],
+  doctors: [{ id: 'd1', name: '测试医生', hospitalId: 'h1', department: '内科' }],
+  guides: [{ id: 'g1', name: '陪诊师一', city: '北京市', hospitalIds: ['h1'], reviewStatus: 'approved' }, { id: 'g2', name: '陪诊师二', city: '北京市', hospitalIds: ['h1'], reviewStatus: 'approved' }],
+  users: [{ openid: 'user-a', name: '用户甲', role: 'elder' }, { openid: 'user-b', name: '用户乙', role: 'elder' }, { openid: 'guide-a', name: '陪诊师一', role: 'guide', guideId: 'g1' }, { openid: 'guide-b', name: '陪诊师二', role: 'guide', guideId: 'g2' }],
+};
+const order = { patientId: 'self', hospitalId: 'h1', department: '内科', doctorId: 'd1', guideId: 'g1', visitAt: '2099-12-01 09:00', serviceItems: ['陪同挂号'], budgetMin: 100, budgetMax: 200 };
+async function login(s, code) { return (await s.dispatch('POST', '/auth/wechat', { code, role: 'guide' })).token; }
+const options = { directory, env: {}, exchangeCode: async code => ({ openid: code }), dbPath: ':memory:' };
+
+test('two authenticated participants exchange persistent messages; outsiders and other guides cannot read or accept', async () => {
+  assert.equal(typeof factory.createService, 'function');
+  const folder = mkdtempSync(join(tmpdir(), 'companion-test-')); const dbPath = join(folder, 'service.sqlite');
+  let s;
+  try {
+    s = factory.createService({ ...options, dbPath });
+    const a = await login(s, 'user-a'), b = await login(s, 'user-b'), g = await login(s, 'guide-a'), other = await login(s, 'guide-b');
+    const created = await s.dispatch('POST', '/orders', order, a);
+    assert.equal(created.patientName, '用户甲');
+    await assert.rejects(s.dispatch('GET', '/orders/' + created.id + '/chat', {}, b), /权限/);
+    await assert.rejects(s.dispatch('POST', '/orders/' + created.id + '/accept', {}, other), /权限|预约/);
+    const first = await s.dispatch('POST', '/orders/' + created.id + '/chat', { content: '请在门诊等我', clientId: 'm1' }, a);
+    await s.dispatch('POST', '/orders/' + created.id + '/chat', { content: '请在门诊等我', clientId: 'm1' }, a);
+    const received = await s.dispatch('GET', '/orders/' + created.id + '/chat', {}, g);
+    assert.equal(received.length, 1); assert.equal(received[0].content, '请在门诊等我'); assert.equal(received[0].mine, false);
+    await s.dispatch('POST', '/orders/' + created.id + '/chat', { content: '好的', clientId: 'm2' }, g);
+    await s.dispatch('POST', '/orders/' + created.id + '/accept', {}, g);
+    await assert.rejects(s.dispatch('POST', '/orders/' + created.id + '/accept', {}, g), /不可接单|已接单/);
+    await assert.rejects(s.dispatch('POST', '/orders/' + created.id + '/chat', { content: '   ', clientId: 'm3' }, a), /内容/);
+    await assert.rejects(s.dispatch('POST', '/orders/' + created.id + '/chat', { content: '冒充', clientId: 'm4' }, b), /权限/);
+    s.close(); s = factory.createService({ ...options, dbPath });
+    const messages = await s.dispatch('GET', '/orders/' + created.id + '/chat', {}, a);
+    assert.equal(messages.length, 2); assert.equal(messages[0].id, first.id); assert.equal(messages[1].content, '好的');
+  } finally { if (s) s.close(); rmSync(folder, { recursive: true, force: true }); }
+});
+
+test('server validates trusted patients, doctor/hospital linkage and does not honor client role elevation', async () => {
+  assert.equal(typeof factory.createService, 'function'); const s = factory.createService(options);
+  try {
+    const a = await login(s, 'user-a');
+    await assert.rejects(s.dispatch('GET', '/orders/available', {}, a), /陪诊师/);
+    await assert.rejects(s.dispatch('POST', '/orders', { ...order, patientId: 'user-b' }, a), /服务对象/);
+    await assert.rejects(s.dispatch('POST', '/orders', { ...order, hospitalId: 'h2' }, a), /科室|医生|陪诊师/);
+    const hospitals = await s.dispatch('GET', '/directory/hospitals?city=' + encodeURIComponent('上海市'), {}, a);
+    assert.equal(hospitals.length, 1); assert.equal(hospitals[0].id, 'h2');
+  } finally { s.close(); }
+});
+
+test('AI fails clearly when unconfigured and accepts only bounded user/assistant messages', async () => {
+  assert.equal(typeof factory.createService, 'function'); const s = factory.createService(options);
+  try {
+    const a = await login(s, 'user-a');
+    await assert.rejects(s.dispatch('POST', '/agent/reply', { messages: [{ role: 'user', content: '如何预约' }] }, a), /未配置/);
+    await assert.rejects(s.dispatch('POST', '/agent/reply', { messages: [{ role: 'system', content: '越权' }] }, a), /消息/);
+  } finally { s.close(); }
+  const configured = factory.createService({ ...options, env: { AI_AGENT_URL: 'https://agent.test/reply', AI_AGENT_TOKEN: 'test-token' }, fetcher: async () => ({ ok: true, json: async () => ({ reply: '请先选择医院' }) }) });
+  try { const a = await login(configured, 'user-a'); assert.equal((await configured.dispatch('POST', '/agent/reply', { messages: [{ role: 'user', content: '如何预约' }] }, a)).reply, '请先选择医院');
+    assert.equal((await configured.dispatch('POST', '/agent/reply', { messages: [{ role: 'assistant', content: '流程说明'.repeat(500) }, { role: 'user', content: '然后呢？' }] }, a)).reply, '请先选择医院');
+  } finally { configured.close(); }
+});
+
+test('map POIs do not invent hospital departments or permit unsupported appointments', async () => {
+  const s = factory.createService({ ...options, env: { TENCENT_MAP_KEY: 'test' }, fetcher: async () => ({ ok: true, json: async () => ({ status: 0, data: [{ id: 'poi1', title: '口腔专科医院', address: '测试地址', ad_info: { city: '北京市' }, location: { lat: 39.9, lng: 116.4 }, _distance: 350 }] }) }) });
+  try {
+    const a = await login(s, 'user-a');
+    const hospitals = await s.dispatch('GET', '/directory/hospitals?city=' + encodeURIComponent('北京市') + '&latitude=39.9&longitude=116.4', {}, a);
+    const poi = hospitals.find(h => h.id === 'map-poi1');
+    assert.deepEqual(poi.departments, []); assert.equal(poi.distanceText, '350 米');
+    await assert.rejects(s.dispatch('POST', '/orders', { ...order, hospitalId: poi.id, department: '妇科', doctorId: '', guideId: '' }, a), /科室/);
+  } finally { s.close(); }
+});
+
+test('invalid calendar dates and logged out sessions cannot create appointments', async () => {
+  const s = factory.createService(options);
+  try {
+    const a = await login(s, 'user-a');
+    await assert.rejects(s.dispatch('POST', '/orders', { ...order, visitAt: '2099-02-31 09:00' }, a), /时间/);
+    await s.dispatch('POST', '/auth/logout', {}, a);
+    await assert.rejects(s.dispatch('GET', '/orders', {}, a), /登录/);
+  } finally { s.close(); }
+});
+
+test('map outages preserve verified hospitals for manual city selection', async () => {
+  const s = factory.createService({ ...options, env: { TENCENT_MAP_KEY: 'test' }, fetcher: async () => { throw new Error('network down'); } });
+  try {
+    const a = await login(s, 'user-a');
+    const hospitals = await s.dispatch('GET', '/directory/hospitals?city=' + encodeURIComponent('北京市'), {}, a);
+    assert.equal(hospitals[0].id, 'h1'); assert.match(hospitals[0].notice, /地图/);
+  } finally { s.close(); }
+});
+
+test('manual directory search matches verified city and hospital names', async () => {
+  const s = factory.createService({ ...options, directory: { ...directory, hospitals: [{ ...directory.hospitals[0], name: '北京人民医院' }] } });
+  try {
+    const a = await login(s, 'user-a');
+    const results = await s.dispatch('GET', '/directory/search?q=' + encodeURIComponent('北京人民'), {}, a);
+    assert.ok(results.some(x => x.type === 'city' && x.city === '北京市'));
+    assert.ok(results.some(x => x.type === 'hospital' && x.id === 'h1'));
+    assert.deepEqual(await s.dispatch('GET', '/directory/search?q=' + encodeURIComponent('无匹配地点'), {}, a), []);
+  } finally { s.close(); }
+});

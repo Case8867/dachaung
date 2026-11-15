@@ -1,0 +1,1 @@
+.chat-order{background:#fff;border-left:8rpx solid #006b57;padding:24rpx;margin-bottom:18rpx}.chat-order .tag{display:inline-block;margin-top:12rpx}.chat-history{height:52vh;min-height:400rpx;max-height:900rpx}.chat-meta{font-size:23rpx;color:#52645f;margin-bottom:10rpx}.chat-page{padding-bottom:calc(40rpx + env(safe-area-inset-bottom))}

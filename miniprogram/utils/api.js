@@ -5,9 +5,10 @@ function request(path, method = 'GET', data, anonymous = false) {
   if (!anonymous && !token) return Promise.reject(new Error('请先登录后重试'));
   return new Promise((resolve, reject) => {
     wx.request({
-      url: config.baseUrl + path, method, data,
+      url: config.baseUrl + path, method, data, timeout: 45000,
       header: { ...(token && !anonymous ? { Authorization: 'Bearer ' + token } : {}), 'Content-Type': 'application/json' },
       success(res) {
+        if (!anonymous && token !== wx.getStorageSync('sessionToken')) return reject(new Error('登录状态已变更，请重新加载'));
         if (res.statusCode >= 200 && res.statusCode < 300 && res.data && res.data.code === 0) resolve(res.data.data);
         else reject(new Error((res.data && res.data.message) || '服务暂不可用'));
       },
@@ -54,4 +55,14 @@ module.exports = {
   saveGuideProfile: (data) => request('/guide/profile', 'PATCH', data),
   getIncome: () => request('/guide/income'),
   getGuideReviews: () => request('/guide/reviews'),
+  listPatients: () => request('/patients'),
+  listHospitals: (data) => request('/directory/hospitals', 'GET', data),
+  searchDirectory: (query) => request('/directory/search', 'GET', { q: query }),
+  listDoctors: (hospitalId, department) => request('/directory/doctors', 'GET', { hospitalId, department }),
+  listGuides: (data) => request('/directory/guides', 'GET', data),
+  reverseLocation: (data) => request('/location/reverse', 'GET', data),
+  listConversations: () => request('/conversations'),
+  listChatMessages: (id) => request('/orders/' + encodeURIComponent(id) + '/chat'),
+  sendChatMessage: (id, content, clientId) => request('/orders/' + encodeURIComponent(id) + '/chat', 'POST', { content, clientId }),
+  agentReply: (messages) => request('/agent/reply', 'POST', { messages }),
 };

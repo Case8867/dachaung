@@ -1,10 +1,11 @@
 const config = require('../config');
 const api = require('./api');
+const directory = require('./directory');
 
 const seed = {
   orders: [
-    { id: 'demo-1', hospital: '东城人民医院', department: '心内科', visitAt: '2026-11-05 08:30', patientName: '王阿姨', budgetMin: 180, budgetMax: 260, serviceItems: ['陪同挂号', '候诊陪同'], notes: '步行较慢', status: 'accepted', guideName: '周师傅', events: [{ title: '导医已接单', at: '2026-11-02 10:12', by: '周师傅' }] },
-    { id: 'demo-2', hospital: '市第二医院', department: '内分泌科', visitAt: '2026-10-21 09:00', patientName: '王阿姨', budgetMin: 160, budgetMax: 220, serviceItems: ['复诊陪同'], notes: '', status: 'completed', guideName: '周师傅', events: [{ title: '服务已完成', at: '2026-10-21 12:00', by: '周师傅' }] },
+    { id: 'demo-1', hospital: '东城人民医院', department: '心内科', visitAt: '2026-11-05 08:30', patientName: '王阿姨', budgetMin: 180, budgetMax: 260, serviceItems: ['陪同挂号', '候诊陪同'], notes: '步行较慢', status: 'accepted', guideId: 'guide-demo', guideName: '周师傅（示例）', events: [{ title: '陪诊师已接单', at: '2026-11-02 10:12', by: '周师傅' }] },
+    { id: 'demo-2', hospital: '市第二医院', department: '内分泌科', visitAt: '2026-10-21 09:00', patientName: '王阿姨', budgetMin: 160, budgetMax: 220, serviceItems: ['复诊陪同'], notes: '', status: 'completed', guideId: 'guide-demo', guideName: '周师傅（示例）', events: [{ title: '服务已完成', at: '2026-10-21 12:00', by: '周师傅' }] },
   ],
   records: [{ id: 'record-1', title: '心电图检查报告', hospital: '东城人民医院', recordDate: '2026-10-21', patientName: '王阿姨', demo: true }],
   reminders: [{ id: 'reminder-1', title: '复诊前准备', remindAt: '2026-11-05 07:00', content: '带医保卡、检查报告和就诊卡', done: false }],
@@ -14,36 +15,45 @@ const seed = {
 
 function localData() {
   const saved = wx.getStorageSync('demoData');
-  if (saved && saved.orders) return saved;
-  wx.setStorageSync('demoData', seed);
-  return seed;
+  if (saved && saved.orders) return { ...saved, orders: saved.orders.map(o => o.guideName && !o.guideId && o.status !== 'pending' ? { ...o, guideId: 'guide-demo' } : o), chats: saved.chats || {} };
+  const fresh = JSON.parse(JSON.stringify({ ...seed, chats: {} }));
+  wx.setStorageSync('demoData', fresh);
+  return fresh;
 }
 
 function save(data) { wx.setStorageSync('demoData', data); }
 function list(key, remote) { return config.mode === 'api' ? remote() : Promise.resolve(localData()[key] || []); }
-function now() { return new Date().toISOString().slice(0, 16).replace('T', ' '); }
+function now() { return new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' '); }
 function id() { return 'demo-' + Date.now() + '-' + Math.floor(Math.random() * 1000); }
+function role() { return wx.getStorageSync('demoRole') || 'elder'; }
+function visible(order) { return role() !== 'guide' || order.guideId === 'guide-demo' || (!order.guideId && order.status === 'pending'); }
 
 async function createOrder(order) {
   const error = api.validateOrder(order);
   if (error) throw new Error(error);
   if (config.mode === 'api') return api.createOrder(order);
   const data = localData();
-  const created = { ...order, id: id(), status: 'pending', guideName: '', events: [{ title: '已发布陪诊需求', at: now(), by: '本机演示' }] };
+  if (role() === 'guide') throw new Error('请使用用户端预约陪诊');
+  const guide = order.guideId && directory.guides.find(g => g.id === order.guideId);
+  if (order.guideId && !guide) throw new Error('所选陪诊师不存在');
+  const created = { ...order, id: id(), status: 'pending', guideName: guide ? guide.name : '', events: [{ title: guide ? '已向陪诊师发出预约' : '已发布陪诊需求', at: now(), by: '本机演示' }] };
   data.orders.unshift(created); save(data); return created;
 }
 
 async function acceptOrder(orderId) {
   if (config.mode === 'api') return api.acceptOrder(orderId);
   const data = localData(), order = data.orders.find(x => x.id === orderId);
+  if (role() !== 'guide') throw new Error('仅陪诊师可接单');
+  if (order && order.guideId && order.guideId !== 'guide-demo') throw new Error('此预约已指定其他陪诊师');
   if (!order || order.status !== 'pending') throw new Error('订单已被接单或不可接单');
-  order.status = 'accepted'; order.guideName = '演示导医';
-  order.events.push({ title: '导医已接单', at: now(), by: '演示导医' }); save(data); return order;
+  order.status = 'accepted'; order.guideName = '周师傅（示例）'; order.guideId = 'guide-demo';
+  order.events.push({ title: '陪诊师已接单', at: now(), by: '演示陪诊师' }); save(data); return order;
 }
 
 async function cancelOrder(orderId) {
   if (config.mode === 'api') return api.cancelOrder(orderId, '用户取消');
   const data = localData(), order = data.orders.find(x => x.id === orderId);
+  if (role() === 'guide') throw new Error('请使用用户端取消预约');
   if (!order || !['pending', 'accepted'].includes(order.status)) throw new Error('当前订单不可取消');
   order.status = 'cancelled'; order.events.push({ title: '订单已取消', at: now(), by: '本机演示' }); save(data); return order;
 }
@@ -51,6 +61,7 @@ async function cancelOrder(orderId) {
 async function addServiceEvent(orderId, title) {
   if (config.mode === 'api') return api.addServiceEvent(orderId, { title });
   const data = localData(), order = data.orders.find(x => x.id === orderId);
+  if (role() !== 'guide' || (order && order.guideId !== 'guide-demo')) throw new Error('仅接单陪诊师可记录服务');
   if (!order || !['accepted', 'serving'].includes(order.status)) throw new Error('当前订单不能记录服务');
   const arrived = order.events.some(event => event.title === '到达医院');
   const started = order.events.some(event => event.title === '开始陪诊');
@@ -59,7 +70,7 @@ async function addServiceEvent(orderId, title) {
   if (title === '开始陪诊' && (!arrived || started)) throw new Error('请先记录到达医院');
   if (['添加服务节点', '完成交接'].includes(title) && !started) throw new Error('请先记录开始陪诊');
   order.status = title === '完成交接' ? 'completed' : 'serving';
-  order.events.push({ title, at: now(), by: '演示导医' }); save(data); return order;
+  order.events.push({ title, at: now(), by: '演示陪诊师' }); save(data); return order;
 }
 
 async function createReminder(reminder) {
@@ -88,10 +99,35 @@ async function review(orderId, body) {
   order.review = body; save(data); return order;
 }
 
+function chatOrder(orderId) {
+  const order = localData().orders.find(x => x.id === orderId);
+  if (!order || !order.guideId || !visible(order)) throw new Error('订单不存在或尚未选择陪诊师');
+  return order;
+}
+async function listChatMessages(orderId) {
+  if (config.mode === 'api') return api.listChatMessages(orderId);
+  chatOrder(orderId);
+  return (localData().chats[orderId] || []).map(m => ({ ...m, mine: m.senderRole === role() }));
+}
+async function sendChatMessage(orderId, content, clientId) {
+  if (typeof content !== 'string' || !content.trim() || content.trim().length > 1000) throw new Error('请输入 1–1000 字聊天内容');
+  if (config.mode === 'api') return api.sendChatMessage(orderId, content.trim(), clientId);
+  const order = chatOrder(orderId);
+  if (['cancelled', 'completed'].includes(order.status)) throw new Error('订单已结束，仅可查看聊天记录');
+  const data = localData(), messages = data.chats[orderId] || [];
+  let message = messages.find(m => m.clientId === clientId && m.senderRole === role());
+  if (!message) { message = { id: id(), content: content.trim(), clientId, senderRole: role(), senderName: role() === 'guide' ? '周师傅（示例）' : '用户（示例）', at: now() }; messages.push(message); }
+  data.chats[orderId] = messages; save(data); return { ...message, mine: true };
+}
+async function agentReply(messages) {
+  if (config.mode === 'api') return api.agentReply(messages);
+  return { reply: '【本机流程演示，未连接 AI】您可以先选择所在城市，再选择医院、科室和医生；需要陪诊时，可在「找陪诊师」中发起预约。就诊时请携带身份证、医保卡和既往检查资料。', demo: true };
+}
+
 module.exports = {
-  mode: config.mode, listOrders: () => list('orders', api.listOrders),
-  listAvailableOrders: () => config.mode === 'api' ? api.listAvailableOrders() : Promise.resolve(localData().orders.filter(x => x.status === 'pending')),
-  getOrder: async (orderId) => config.mode === 'api' ? api.getOrder(orderId) : localData().orders.find(x => x.id === orderId),
+  mode: config.mode, listOrders: () => config.mode === 'api' ? api.listOrders() : Promise.resolve(localData().orders.filter(visible)),
+  listAvailableOrders: () => config.mode === 'api' ? api.listAvailableOrders() : Promise.resolve(localData().orders.filter(x => x.status === 'pending' && visible(x))),
+  getOrder: async (orderId) => config.mode === 'api' ? api.getOrder(orderId) : localData().orders.find(x => x.id === orderId && visible(x)),
   listRecords: () => list('records', api.listRecords),
   getRecord: (recordId) => config.mode === 'api' ? api.getRecord(recordId) : Promise.resolve(localData().records.find(x => x.id === recordId)),
   createGrant: (recordId, data) => config.mode === 'api' ? api.createGrant(recordId, data) : Promise.reject(new Error('本机演示不能向其他人分享资料')),
@@ -101,5 +137,20 @@ module.exports = {
   getGuideProfile: () => config.mode === 'api' ? api.getGuideProfile() : Promise.resolve({ name: '周师傅', area: '东城区、朝阳区', experience: '3 年陪诊服务经验', reviewStatus: 'approved' }),
   getIncome: () => config.mode === 'api' ? api.getIncome() : Promise.resolve({ total: 2480, pending: 420, settled: 2060, items: [] }),
   getGuideReviews: () => config.mode === 'api' ? api.getGuideReviews() : Promise.resolve({ rating: 4.9, count: 126, items: [] }),
+  listPatients: () => config.mode === 'api' ? api.listPatients() : Promise.resolve([{ id: 'self', name: '本人（演示用户）' }, ...localData().family.filter(x => x.status === 'confirmed')]),
+  listHospitals: (location) => config.mode === 'api' ? api.listHospitals(location) : Promise.resolve(directory.hospitals.filter(h => directory.sameCity(h.city, location.city))),
+  searchDirectory: (query) => {
+    const q = String(query || '').trim().toLocaleLowerCase();
+    if (!q) return Promise.resolve([]);
+    if (config.mode === 'api') return api.searchDirectory(q);
+    const matchingHospitals = directory.hospitals.filter(h => h.name.toLocaleLowerCase().includes(q) || h.city.toLocaleLowerCase().includes(q));
+    const matchingCities = directory.cities.filter(c => c.city.toLocaleLowerCase().includes(q) || matchingHospitals.some(h => h.city === c.city)).map(c => ({ id: 'city:' + c.city, type: 'city', city: c.city, label: c.city, address: '按城市查看医院和陪诊师' }));
+    const hospitalResults = matchingHospitals.map(h => ({ ...h, type: 'hospital', label: h.name }));
+    return Promise.resolve([...matchingCities, ...hospitalResults].slice(0, 20));
+  },
+  listDoctors: (hospitalId, department) => config.mode === 'api' ? api.listDoctors(hospitalId, department) : Promise.resolve(directory.doctors.filter(d => d.hospitalId === hospitalId && (!department || d.department === department))),
+  listGuides: (location) => config.mode === 'api' ? api.listGuides(location) : Promise.resolve(directory.guides.filter(g => directory.sameCity(g.city, location.city) && (!location.hospitalId || g.hospitalIds.includes(location.hospitalId)))),
+  listConversations: async () => config.mode === 'api' ? api.listConversations() : localData().orders.filter(o => o.guideId && visible(o)).map(o => ({ id: o.id, title: role() === 'guide' ? o.patientName : o.guideName, subtitle: o.hospital, status: o.status })),
+  listChatMessages, sendChatMessage, agentReply,
   createOrder, acceptOrder, cancelOrder, addServiceEvent, createReminder, toggleReminder, addRecord, review,
 };

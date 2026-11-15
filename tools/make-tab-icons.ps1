@@ -6,7 +6,7 @@ foreach ($name in @('home', 'orders', 'messages', 'me')) {
     $bitmap = [System.Drawing.Bitmap]::new(81, 81)
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
     $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-    $color = if ($active) { [System.Drawing.ColorTranslator]::FromHtml('#277A52') } else { [System.Drawing.ColorTranslator]::FromHtml('#78857D') }
+    $color = if ($active) { [System.Drawing.ColorTranslator]::FromHtml('#006B57') } else { [System.Drawing.ColorTranslator]::FromHtml('#52645F') }
     $pen = [System.Drawing.Pen]::new($color, 5)
     $pen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
     $pen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round

@@ -1,0 +1,136 @@
+const { randomUUID, randomBytes, createHash } = require('node:crypto');
+const { openDatabase } = require('./database');
+const { providers, check, ServiceError } = require('./providers');
+const time = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+const sameCity = (a, b) => String(a || '').replace(/市$/, '') === String(b || '').replace(/市$/, '');
+const safeText = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
+function createService({ dbPath = ':memory:', directory = {}, env = process.env, fetcher = fetch, exchangeCode } = {}) {
+  const db = openDatabase(dbPath), upstream = providers(env, fetcher), recent = new Map(), hospitalCache = new Map();
+  const hospitals = directory.hospitals || [], doctors = directory.doctors || [], guides = directory.guides || [];
+  function userFor(token) {
+    const session = db.prepare('SELECT user_json FROM sessions WHERE token=? AND expires>?').get(token || '', Date.now());
+    check(session, '请先登录或重新登录', 401); const user = JSON.parse(session.user_json);
+    if (user.role === 'guide') check(guides.some(g => g.id === user.guideId && g.reviewStatus === 'approved'), '陪诊师身份未通过审核', 403);
+    return user;
+  }
+  function rate(user, name, max) { const key = user.id + ':' + name, cutoff = Date.now() - 60000; const entries = (recent.get(key) || []).filter(t => t > cutoff); check(entries.length < max, '操作过于频繁，请稍后重试', 429); entries.push(Date.now()); recent.set(key, entries); if (recent.size > 10000) for (const [k,v] of recent) if (!v.some(t => t > cutoff)) recent.delete(k); }
+  function getOrder(id) { const row = db.prepare('SELECT body FROM orders WHERE id=?').get(id); check(row, '订单不存在', 404); return JSON.parse(row.body); }
+  function participant(order, user) { return order.ownerId === user.id || (user.role === 'guide' && order.guideId === user.guideId); }
+  function approved(user) { check(user.role === 'guide', '仅陪诊师可以操作', 403); return guides.find(g => g.id === user.guideId && g.reviewStatus === 'approved'); }
+  function available(order, user) { const guide = user.role === 'guide' && guides.find(g => g.id === user.guideId); return guide && order.status === 'pending' && (!order.guideId || order.guideId === guide.id) && sameCity(order.city, guide.city) && (guide.hospitalIds || []).includes(order.hospitalId); }
+  function publicOrder(order) { const { id, hospitalId, hospital, department, city, visitAt, serviceItems, budgetMin, budgetMax, status } = order; return { id, hospitalId, hospital, department, city, visitAt, serviceItems, budgetMin, budgetMax, status, events: [] }; }
+  function saveOrder(order) { db.prepare('UPDATE orders SET guide_id=?,status=?,body=? WHERE id=?').run(order.guideId || '', order.status, JSON.stringify(order), order.id); return order; }
+  function ownOrders(user) { return db.prepare(user.role === 'guide' ? 'SELECT body FROM orders WHERE guide_id=? ORDER BY rowid DESC' : 'SELECT body FROM orders WHERE owner=? ORDER BY rowid DESC').all(user.role === 'guide' ? user.guideId : user.id).map(r => JSON.parse(r.body)); }
+  function patients(user) { return [{ id: 'self', name: user.name || '本人' }, ...(user.patients || []).filter(p => p.status === 'confirmed')]; }
+  const publicGuide = g => { const { id, name, city, area, experience, hospitalIds, services, reviewStatus } = g; return { id, name, city, area, experience, hospitalIds, services, reviewStatus }; };
+  async function dispatch(method, rawUrl, body = {}, token = '') {
+    check(body && typeof body === 'object' && !Array.isArray(body), '请求参数无效');
+    const url = new URL(rawUrl, 'http://service.local'), path = url.pathname.replace(/^\/api\/v1/, ''), q = Object.fromEntries(url.searchParams);
+    if (method === 'GET' && path === '/health') return { status: 'ok' };
+    if (method === 'POST' && path === '/auth/wechat') {
+      check(safeText(body.code, 256), '微信登录凭证无效');
+      const identity = await (exchangeCode || upstream.exchangeCode)(body.code); check(identity && identity.openid, '微信登录失败', 401);
+      const configured = (directory.users || []).find(u => u.openid === identity.openid);
+      const user = { ...(configured || { name: '本人', role: 'elder' }), id: createHash('sha256').update(identity.openid).digest('hex') };
+      check(['elder', 'family', 'guide'].includes(user.role), '账号角色未配置', 403);
+      delete user.openid;
+      const sessionToken = randomBytes(32).toString('hex');
+      db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now());
+      db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(sessionToken, JSON.stringify(user), Date.now() + 2 * 3600000);
+      return { token: sessionToken, role: user.role };
+    }
+    const user = userFor(token); rate(user, 'requests', 180);
+    if (method === 'POST' && path === '/auth/logout') { db.prepare('DELETE FROM sessions WHERE token=?').run(token); return { ok: true }; }
+    if (method === 'GET' && path === '/patients') return patients(user);
+    if (method === 'GET' && path === '/location/reverse') { rate(user, 'map', 30); return upstream.reverse(q); }
+    if (method === 'GET' && path === '/directory/hospitals') {
+      check(safeText(q.city, 60), '请选择城市');
+      const known = hospitals.filter(h => sameCity(h.city, q.city));
+      if (!env.TENCENT_MAP_KEY) return known;
+      rate(user, 'map', 30);
+      let nearby;
+      try { nearby = await upstream.hospitals(q); } catch (error) { if (known.length && error.status === 502) return known.map(h => ({ ...h, notice: '地图暂不可用，按所选城市展示已核验医院' })); throw error; }
+      nearby.forEach(h => hospitalCache.set(h.id, h));
+      // Prefer verified hospital IDs so doctors and companion coverage remain linked.
+      const matched = nearby.map(h => { const verified = known.find(k => k.name === h.name); return verified ? { ...h, ...verified, distanceText: h.distanceText } : h; });
+      return [...matched, ...known.filter(k => !matched.some(h => h.id === k.id))];
+    }
+    if (method === 'GET' && path === '/directory/search') {
+      check(safeText(q.q, 60), '请输入城市或医院名称');
+      const term = q.q.trim().toLocaleLowerCase();
+      const matched = hospitals.filter(h => h.name.toLocaleLowerCase().includes(term) || String(h.city || '').toLocaleLowerCase().includes(term) || String(h.address || '').toLocaleLowerCase().includes(term));
+      const citiesFound = [...new Set(matched.map(h => h.city).filter(Boolean))].map(city => ({ id: 'city:' + city, type: 'city', city, label: city, address: '按城市查看医院和陪诊师' }));
+      const hospitalResults = matched.slice(0, 20).map(h => ({ ...h, type: 'hospital', label: h.name }));
+      return [...citiesFound, ...hospitalResults].slice(0, 20);
+    }
+    if (method === 'GET' && path === '/directory/doctors') return doctors.filter(d => d.hospitalId === q.hospitalId && (!q.department || d.department === q.department));
+    if (method === 'GET' && path === '/directory/guides') return guides.filter(g => g.reviewStatus === 'approved' && sameCity(g.city, q.city) && (!q.hospitalId || (g.hospitalIds || []).includes(q.hospitalId))).map(publicGuide);
+    if (method === 'POST' && path === '/agent/reply') {
+      check(Array.isArray(body.messages) && body.messages.length > 0 && body.messages.length <= 20 && body.messages.every(m => m && ['user', 'assistant'].includes(m.role) && safeText(m.content, m.role === 'assistant' ? 16000 : 1000)) && body.messages.reduce((sum, m) => sum + Buffer.byteLength(m.content || '', 'utf8'), 0) <= 55000 && body.messages.at(-1).role === 'user', 'AI 消息格式或长度无效');
+      rate(user, 'ai', 10); return upstream.agent(body.messages.map(m => ({ role: m.role, content: m.content })));
+    }
+    if (method === 'GET' && path === '/orders') return ownOrders(user);
+    if (method === 'GET' && path === '/orders/available') { approved(user); return db.prepare("SELECT body FROM orders WHERE status='pending'").all().map(r => JSON.parse(r.body)).filter(o => available(o, user)).map(o => participant(o, user) ? o : publicOrder(o)); }
+    if (method === 'POST' && path === '/orders') {
+      check(user.role !== 'guide', '请使用用户端预约', 403); rate(user, 'orders', 10);
+      const patient = patients(user).find(p => p.id === body.patientId); check(patient && (user.role !== 'family' || patient.id !== 'self'), '服务对象未授权', 403);
+      const hospital = hospitals.find(h => h.id === body.hospitalId) || hospitalCache.get(body.hospitalId); check(hospital, '请选择有效医院');
+      check((hospital.departments || []).includes(body.department), '科室不属于当前医院');
+      const doctor = body.doctorId ? doctors.find(d => d.id === body.doctorId && d.hospitalId === hospital.id && d.department === body.department) : null; check(!body.doctorId || doctor, '医生不属于当前医院或科室');
+      const guide = body.guideId ? guides.find(g => g.id === body.guideId && g.reviewStatus === 'approved' && sameCity(g.city, hospital.city) && (g.hospitalIds || []).includes(hospital.id)) : null; check(!body.guideId || guide, '陪诊师不服务于当前医院');
+      check(typeof body.visitAt === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(body.visitAt) && Number.isFinite(Date.parse(body.visitAt.replace(' ', 'T') + ':00+08:00')) && Date.parse(body.visitAt.replace(' ', 'T') + ':00+08:00') > Date.now() && new Date(Date.parse(body.visitAt.replace(' ', 'T') + ':00+08:00') + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') === body.visitAt, '请选择未来的有效就诊时间');
+      check(Number.isInteger(body.budgetMin) && Number.isInteger(body.budgetMax) && body.budgetMin > 0 && body.budgetMax >= body.budgetMin && body.budgetMax <= 100000, '预算区间无效');
+      check(Array.isArray(body.serviceItems) && body.serviceItems.length > 0 && body.serviceItems.length <= 3 && body.serviceItems.every(x => ['陪同挂号', '候诊陪同', '检查引导'].includes(x)), '请选择有效服务事项');
+      check(!body.notes || (typeof body.notes === 'string' && body.notes.length <= 500), '协助事项过长');
+      const order = { id: randomUUID(), ownerId: user.id, patientId: patient.id, patientName: patient.name, hospitalId: hospital.id, hospital: hospital.name, city: hospital.city, department: body.department, doctorId: doctor ? doctor.id : '', doctorName: doctor ? doctor.name : '', guideId: guide ? guide.id : '', guideName: guide ? guide.name : '', visitAt: body.visitAt, budgetMin: body.budgetMin, budgetMax: body.budgetMax, serviceItems: [...new Set(body.serviceItems)], notes: body.notes || '', status: 'pending', events: [{ title: guide ? '已发送陪诊预约' : '已发布陪诊需求', at: time(), by: user.name }] };
+      db.prepare('INSERT INTO orders VALUES(?,?,?,?,?)').run(order.id, user.id, order.guideId, order.status, JSON.stringify(order)); return order;
+    }
+    if (method === 'GET' && path === '/conversations') return ownOrders(user).filter(o => o.guideId).map(o => ({ id: o.id, title: user.role === 'guide' ? o.patientName : o.guideName, subtitle: o.hospital, status: o.status }));
+    const match = path.match(/^\/orders\/([^/]+)(?:\/(chat|accept|cancel|events|review))?$/);
+    if (match) {
+      const order = getOrder(decodeURIComponent(match[1])), action = match[2];
+      if (!action && method === 'GET') { check(participant(order, user) || available(order, user), '无权查看订单，缺少权限', 403); return participant(order, user) ? order : publicOrder(order); }
+      if (action === 'accept' && method === 'POST') {
+        const guide = approved(user); check(available(order, user), order.status !== 'pending' ? '订单已接单或不可接单' : '此预约无接单权限', 409);
+        order.guideId = guide.id; order.guideName = guide.name; order.status = 'accepted'; order.events.push({ title: '陪诊师已确认预约', at: time(), by: guide.name });
+        const result = db.prepare("UPDATE orders SET guide_id=?,status='accepted',body=? WHERE id=? AND status='pending' AND (guide_id='' OR guide_id=?)").run(guide.id, JSON.stringify(order), order.id, guide.id); check(result.changes === 1, '订单已被接单', 409); return order;
+      }
+      check(participant(order, user), '缺少订单访问权限', 403);
+      if (action === 'chat') {
+        check(order.guideId, '请先选择陪诊师或等待接单', 409);
+        if (method === 'POST') {
+          check(!['cancelled', 'completed'].includes(order.status), '订单已结束，仅可查看聊天记录', 409);
+          check(safeText(body.content, 1000), '请输入 1–1000 字聊天内容'); check(safeText(body.clientId, 100), '消息标识无效'); rate(user, 'chat', 60);
+          db.prepare('INSERT OR IGNORE INTO messages VALUES(?,?,?,?,?,?,?)').run(randomUUID(), order.id, user.id, body.clientId, body.content.trim(), user.name, time());
+          const m = db.prepare('SELECT * FROM messages WHERE order_id=? AND sender=? AND client_id=?').get(order.id, user.id, body.clientId); return { id: m.id, content: m.content, senderName: m.sender_name, at: m.at, mine: true };
+        }
+        if (method === 'GET') return db.prepare('SELECT * FROM (SELECT rowid AS seq,* FROM messages WHERE order_id=? ORDER BY rowid DESC LIMIT 200) ORDER BY seq').all(order.id).map(m => ({ id: m.id, content: m.content, senderName: m.sender_name, at: m.at, mine: m.sender === user.id }));
+      }
+      if (action === 'cancel' && method === 'POST') { check(order.ownerId === user.id && ['pending','accepted'].includes(order.status), '当前订单不可取消', 409); order.status = 'cancelled'; order.events.push({ title: '用户已取消预约', at: time(), by: user.name }); return saveOrder(order); }
+      if (action === 'events' && method === 'POST') {
+        approved(user); check(order.guideId === user.guideId && ['accepted','serving'].includes(order.status), '当前订单不能记录服务', 409);
+        const title = body.title, arrived = order.events.some(e => e.title === '到达医院'), started = order.events.some(e => e.title === '开始陪诊');
+        check(['到达医院','开始陪诊','添加服务节点','完成交接'].includes(title), '服务节点无效');
+        check(title === '到达医院' ? !arrived : title === '开始陪诊' ? arrived && !started : started, '请按到院、开始陪诊、完成交接的顺序操作', 409);
+        order.status = title === '完成交接' ? 'completed' : 'serving'; order.events.push({ title, at: time(), by: user.name }); return saveOrder(order);
+      }
+      if (action === 'review' && method === 'POST') { check(order.ownerId === user.id && order.status === 'completed' && !order.review, '当前订单不能评价', 409); check([3,4,5].includes(body.rating) && typeof body.content === 'string' && body.content.length <= 500, '评价无效'); order.review = { rating: body.rating, content: body.content }; return saveOrder(order); }
+    }
+    if (method === 'GET' && path === '/family') return (user.patients || []).filter(p => p.status === 'confirmed');
+    if (method === 'GET' && path === '/records') return [];
+    if (path.startsWith('/records') || path.startsWith('/grants')) throw new ServiceError(501, '病历存储与授权服务尚未配置');
+    if (path === '/reminders') {
+      if (method === 'GET') return db.prepare("SELECT body FROM items WHERE owner=? AND kind='reminder' ORDER BY rowid DESC").all(user.id).map(r => JSON.parse(r.body));
+      if (method === 'POST') { check(safeText(body.title, 40) && safeText(body.content, 300) && safeText(body.remindAt, 30), '提醒内容无效'); const reminder = { id: randomUUID(), title: body.title, content: body.content, remindAt: body.remindAt, done: false }; db.prepare('INSERT INTO items VALUES(?,?,?,?)').run(reminder.id, user.id, 'reminder', JSON.stringify(reminder)); return reminder; }
+    }
+    const reminderMatch = path.match(/^\/reminders\/([^/]+)\/complete$/);
+    if (reminderMatch && method === 'POST') { const row = db.prepare("SELECT body FROM items WHERE id=? AND owner=? AND kind='reminder'").get(reminderMatch[1], user.id); check(row, '提醒不存在', 404); const reminder = JSON.parse(row.body); reminder.done = !reminder.done; db.prepare('UPDATE items SET body=? WHERE id=?').run(JSON.stringify(reminder), reminder.id); return reminder; }
+    if (path === '/guide/profile' && method === 'GET') return publicGuide(approved(user));
+    if (path === '/guide/income' && method === 'GET') { approved(user); return { total: 0, pending: 0, settled: 0, items: [] }; }
+    if (path === '/guide/reviews' && method === 'GET') { approved(user); const items = ownOrders(user).filter(o => o.review).map(o => o.review); return { rating: items.length ? Number((items.reduce((s,r) => s + r.rating, 0) / items.length).toFixed(1)) : 0, count: items.length, items }; }
+    if (path === '/messages' && method === 'GET') return [];
+    throw new ServiceError(404, '接口不存在');
+  }
+  return { dispatch, close: () => db.close() };
+}
+module.exports = { createService };

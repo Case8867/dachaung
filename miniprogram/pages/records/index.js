@@ -7,10 +7,9 @@ Page({
     if (ui.demo) return wx.showModal({ title: '演示模式', content: '为保护真实病历，连接后端并完成授权后才可上传照片。', showCancel: false });
     if (ui.role() === 'family') return ui.notify(new Error('请先完成长者资料上传授权'));
     if (!wx.getStorageSync('sessionToken')) return ui.notify(new Error('请先登录后上传'));
-    wx.showModal({ title: '上传病历', content: '请输入资料标题，确认后选择图片', editable: true, placeholderText: '如门诊检查报告', success: modal => {
-      if (!modal.confirm) return;
-      const title = (modal.content || '').trim();
-      if (!title || title.length > 60) return ui.notify(new Error('请输入不超过 60 字的资料标题'));
+    const titles = ['门诊检查报告', '检验报告', '影像检查报告', '出院小结', '处方与用药记录', '其他就诊资料'];
+    wx.showActionSheet({ itemList: titles, success: modal => {
+      const title = titles[modal.tapIndex];
       wx.chooseMedia({ count: 1, mediaType: ['image'], sourceType: ['album', 'camera'], success: res => {
       const file = res.tempFiles[0]; if (!file || file.size > 10 * 1024 * 1024) return ui.notify(new Error('图片不能超过 10 MB'));
       this.setData({ busy: true });

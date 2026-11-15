@@ -1,0 +1,10 @@
+<view class="page location-page">
+  <view class="current-location"><view class="current-icon"><view class="map-pin current-pin"><view class="map-pin-core"></view></view></view><view class="current-copy"><view class="current-label">当前服务城市</view><view class="location-name">{{current.city||'定位中…'}}</view><view class="muted">{{busy?'正在获取当前位置…':current.source==='gps'?'已按当前位置更新':'可搜索城市或医院'}}</view></view><button class="icon-retry" bindtap="locate" disabled="{{busy}}" aria-label="重新定位">{{busy?'…':'↻'}}</button></view>
+  <view wx:if="{{error}}" class="error-text">{{error}}<button class="text-action" bindtap="settings">查看定位权限</button></view>
+  <view class="search-box"><text class="search-icon">⌕</text><input class="search-input" value="{{query}}" bindinput="search" confirm-type="search" placeholder="搜索城市或医院" maxlength="60"/><text wx:if="{{query}}" class="clear-search" bindtap="clearSearch">×</text></view>
+  <view wx:if="{{searching}}" class="empty">正在搜索…</view>
+  <view wx:elif="{{searchError}}" class="error-text">{{searchError}}</view>
+  <view wx:elif="{{query&&!results.length}}" class="empty">没有找到匹配的城市或医院</view>
+  <view wx:if="{{results.length}}" class="search-results"><view wx:for="{{results}}" wx:key="id" class="search-result" hover-class="pressed" bindtap="chooseResult" data-id="{{item.id}}"><view class="result-icon">{{item.type==='city'?'市':'院'}}</view><view class="result-copy"><view class="result-name">{{item.label}}</view><view class="muted">{{item.type==='city'?'城市 · '+item.address:item.city+' · '+item.address}}</view></view><text class="result-arrow">›</text></view></view>
+  <view wx:else class="manual-choice"><view class="card-title">也可按省市区选择</view><picker mode="region" value="{{region}}" bindchange="region"><view class="region-choice">滚动选择省 / 市 / 区 <text>›</text></view></picker><view wx:if="{{demo}}" class="muted">演示目录目前覆盖北京、上海和广州。</view></view>
+</view>

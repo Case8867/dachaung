@@ -1,18 +1,20 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-let saved;
-global.wx = {
-  getStorageSync: key => key === 'demoData' ? saved : '',
+test.describe('store', () => {
+let saved, role = 'elder';
+test.beforeEach(() => { saved = undefined; role = 'elder'; global.wx = {
+  getStorageSync: key => key === 'demoData' ? saved : key === 'demoRole' ? role : '',
   setStorageSync: (key, value) => { if (key === 'demoData') saved = value; },
-};
+}; });
 const store = require('../miniprogram/utils/store');
 
 test('a demo order is saved and can be accepted once', async () => {
   const order = await store.createOrder({ patientName: '测试用户', hospital: '测试医院', department: '内科', visitAt: '2026-12-01 09:00', serviceItems: ['候诊陪同'], budgetMin: 100, budgetMax: 200 });
   assert.equal((await store.getOrder(order.id)).status, 'pending');
-  await store.acceptOrder(order.id);
+  role = 'guide'; await store.acceptOrder(order.id);
   assert.equal((await store.getOrder(order.id)).status, 'accepted');
   await assert.rejects(store.acceptOrder(order.id), /不可接单/);
+  role = 'elder';
 });
 
 test('completed demo orders cannot be cancelled', async () => {
@@ -21,10 +23,13 @@ test('completed demo orders cannot be cancelled', async () => {
 
 test('demo service events follow arrival, start, then handoff', async () => {
   const order = await store.createOrder({ patientName: '测试用户', hospital: '测试医院', department: '内科', visitAt: '2026-12-02 09:00', serviceItems: ['候诊陪同'], budgetMin: 100, budgetMax: 200 });
-  await store.acceptOrder(order.id);
+  role = 'guide'; await store.acceptOrder(order.id);
   await assert.rejects(store.addServiceEvent(order.id, '完成交接'), /先记录/);
   await store.addServiceEvent(order.id, '到达医院');
   await store.addServiceEvent(order.id, '开始陪诊');
   await store.addServiceEvent(order.id, '完成交接');
   assert.equal((await store.getOrder(order.id)).status, 'completed');
+  role = 'elder';
+});
+
 });

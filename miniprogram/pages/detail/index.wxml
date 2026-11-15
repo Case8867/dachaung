@@ -7,14 +7,15 @@
     <view class="card">
       <view class="row"><text class="small muted">订单 {{order.id}}</text><text class="tag">{{order.status==='pending'?'待接单':order.status==='accepted'?'已接单':order.status==='serving'?'服务中':order.status==='completed'?'已完成':'已取消'}}</text></view>
       <view class="title">{{order.hospital}}</view><view class="muted">{{order.department}} · {{order.visitAt}}</view><view class="line"></view>
-      <view class="item">服务对象：{{order.patientName}}</view><view class="item">服务事项：{{order.serviceItemsText}}</view>
+      <view class="item">服务对象：{{order.patientName}}</view><view wx:if="{{order.doctorName}}" class="item">就诊医生：{{order.doctorName}}</view><view class="item">服务事项：{{order.serviceItemsText}}</view>
       <view class="item">预算区间：¥{{order.budgetMin}}–{{order.budgetMax}}</view>
-      <view wx:if="{{order.notes}}" class="item">协助需求：{{order.notes}}</view><view wx:if="{{order.guideName}}" class="item">导医：{{order.guideName}}</view>
+      <view wx:if="{{order.notes}}" class="item">协助需求：{{order.notes}}</view><view wx:if="{{order.guideName}}" class="item">陪诊师：{{order.guideName}}</view>
     </view>
     <view class="card"><view class="card-title">服务时间线</view><view wx:for="{{order.events}}" wx:key="index" class="event"><view>{{item.title}}</view><view class="muted">{{item.at}} · {{item.by}}</view></view></view>
     <button wx:if="{{order.canAccept}}" class="btn" disabled="{{busy}}" bindtap="accept">确认接单</button>
+    <button wx:if="{{order.guideId}}" class="btn secondary" bindtap="chat">{{role==='guide'?'联系预约用户':'和陪诊师聊天'}}</button>
     <button wx:if="{{order.canService}}" class="btn" bindtap="go" data-url="/pages/service/index">服务打卡</button>
     <button wx:if="{{order.canCancel}}" class="btn danger" disabled="{{busy}}" bindtap="cancel">取消订单</button>
-    <button wx:if="{{order.canReview}}" class="btn" bindtap="go" data-url="/pages/review/index">评价导医</button>
+    <button wx:if="{{order.canReview}}" class="btn" bindtap="go" data-url="/pages/review/index">评价陪诊师</button>
   </block>
 </view>

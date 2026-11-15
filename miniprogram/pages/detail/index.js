@@ -8,4 +8,5 @@ Page({
   cancel() { wx.showModal({ title: '取消订单', content: '确定取消这笔陪诊订单吗？', success: res => { if (res.confirm) this.change(() => store.cancelOrder(this.id), '订单已取消'); } }); },
   change(fn, title) { if (this.data.busy) return; this.setData({ busy: true }); fn().then(() => { wx.showToast({ title: ui.demo ? title + '（演示）' : title }); this.refresh(); }).catch(ui.notify).finally(() => this.setData({ busy: false })); },
   go(e) { ui.open(e.currentTarget.dataset.url + '?id=' + this.id); },
+  chat() { ui.open('/pages/chat/index?id=' + encodeURIComponent(this.id)); },
 });

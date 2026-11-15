@@ -1,1 +1,71 @@
-{"pages":["pages/home/index","pages/orders/index","pages/messages/index","pages/me/index","pages/form/index","pages/detail/index","pages/records/index","pages/record-detail/index","pages/share/index","pages/reminders/index","pages/family/index","pages/square/index","pages/service/index","pages/review/index","pages/guide-profile/index","pages/income/index","pages/guide-reviews/index"],"window":{"navigationBarTitleText":"安心陪诊","navigationBarBackgroundColor":"#f5f8f6","navigationBarTextStyle":"black","backgroundColor":"#f5f8f6"},"tabBar":{"color":"#78857d","selectedColor":"#277a52","backgroundColor":"#ffffff","borderStyle":"black","list":[{"pagePath":"pages/home/index","text":"首页","iconPath":"assets/home.png","selectedIconPath":"assets/home-active.png"},{"pagePath":"pages/orders/index","text":"订单","iconPath":"assets/orders.png","selectedIconPath":"assets/orders-active.png"},{"pagePath":"pages/messages/index","text":"消息","iconPath":"assets/messages.png","selectedIconPath":"assets/messages-active.png"},{"pagePath":"pages/me/index","text":"我的","iconPath":"assets/me.png","selectedIconPath":"assets/me-active.png"}]}}
+{
+  "pages": [
+    "pages/home/index",
+    "pages/orders/index",
+    "pages/messages/index",
+    "pages/me/index",
+    "pages/form/index",
+    "pages/detail/index",
+    "pages/records/index",
+    "pages/record-detail/index",
+    "pages/share/index",
+    "pages/reminders/index",
+    "pages/family/index",
+    "pages/square/index",
+    "pages/service/index",
+    "pages/review/index",
+    "pages/guide-profile/index",
+    "pages/income/index",
+    "pages/guide-reviews/index",
+    "pages/location/index",
+    "pages/directory/index",
+    "pages/chat/index"
+  ],
+  "lazyCodeLoading": "requiredComponents",
+  "window": {
+    "navigationBarTitleText": "安心陪诊",
+    "navigationBarBackgroundColor": "#006b57",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#eef3f0"
+  },
+  "tabBar": {
+    "color": "#52645f",
+    "selectedColor": "#006b57",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "black",
+    "list": [
+      {
+        "pagePath": "pages/home/index",
+        "text": "首页",
+        "iconPath": "assets/home.png",
+        "selectedIconPath": "assets/home-active.png"
+      },
+      {
+        "pagePath": "pages/orders/index",
+        "text": "订单",
+        "iconPath": "assets/orders.png",
+        "selectedIconPath": "assets/orders-active.png"
+      },
+      {
+        "pagePath": "pages/messages/index",
+        "text": "AI 助手",
+        "iconPath": "assets/messages.png",
+        "selectedIconPath": "assets/messages-active.png"
+      },
+      {
+        "pagePath": "pages/me/index",
+        "text": "我的",
+        "iconPath": "assets/me.png",
+        "selectedIconPath": "assets/me-active.png"
+      }
+    ]
+  },
+  "permission": {
+    "scope.userLocation": {
+      "desc": "用于查找您所在城市附近的医院和陪诊服务"
+    }
+  },
+  "requiredPrivateInfos": [
+    "getLocation"
+  ]
+}

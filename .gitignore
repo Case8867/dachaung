@@ -1,15 +1,6 @@
-# WeChat DevTools local settings
-project.private.config.json
-
-# Local dependencies and generated output
-node_modules/
-dist/
-build/
-coverage/
-*.log
-
-# OS and editor files
-.DS_Store
-Thumbs.db
-.vscode/
-.idea/
+server/.env
+server/directory.local.json
+server/data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

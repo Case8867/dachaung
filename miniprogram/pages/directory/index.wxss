@@ -1,0 +1,1 @@
+.card .btn{margin-top:24rpx}.doctor-row{display:flex;justify-content:space-between;align-items:center;gap:16rpx;padding:24rpx 0;border-bottom:1rpx solid #c8d9d2}.guide-avatar{width:88rpx;height:88rpx;background:#006b57;color:#fff;font-size:36rpx;border-radius:20rpx;display:flex;align-items:center;justify-content:center;flex-shrink:0}.guide-info{flex:1;min-width:0}
