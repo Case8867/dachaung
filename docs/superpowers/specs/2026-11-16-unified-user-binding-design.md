@@ -1,92 +1,92 @@
-# Unified User Account and One-Way Family Binding
+# 统一用户账号与单向家庭绑定设计
 
-Date: 2026-11-16
+日期：2026-11-16
 
-Status: Approved design; awaiting document review before implementation.
+状态：设计方案已确认，中文版待审阅；文档确认后开始实现。
 
-## Context
+## 背景
 
-The mini program currently treats `elder` and `family` as separate account roles. The family page only shows configured patients and its invite action is a placeholder. The service has no persistent account directory or binding-request model. The record detail page exposes a sharing entry even though record storage and grants are not implemented.
+小程序目前将 `elder`（长者）和 `family`（家属）作为不同账号角色。家庭页只展示预先配置的服务对象，邀请操作也只是占位。服务端尚无持久化的账号目录或绑定请求模型。病历详情页还保留着分享入口，但病历存储和授权功能并未实现。
 
-The product should have one user experience for older adults and relatives. A user may bind another account and, after that person accepts, book companion care for that person. The binding must not expose the other person's medical records.
+产品需要为长者和家属提供统一的用户体验。用户可以绑定另一账号；对方确认后，发起绑定的一方可以替对方预约陪诊。绑定不能让任何一方查看对方的病历。
 
-## Goals
+## 目标
 
-- Use one `user` role for all non-guide accounts and preserve the separate guide workbench.
-- Support active binding through a verified phone number or a time-limited QR/invitation code.
-- Require the target account to accept each binding request.
-- Grant appointment-on-behalf permission only from the requester to the accepted target.
-- Keep medical records private to the account that owns them; remove record-sharing UI and API contract.
-- Remove user-facing notices that label the experience as local simulation.
+- 所有非陪诊师账号统一使用 `user` 角色，陪诊师工作台继续独立保留。
+- 支持通过已验证手机号或限时二维码／邀请码发起绑定。
+- 每个绑定请求都必须由目标用户确认。
+- 仅向请求发起方授予为目标用户代预约的权限。
+- 病历仅归其所属账号本人所有；移除病历分享界面和相关接口约定。
+- 清除面向用户的“本机模拟”等提示。
 
-## Approaches Considered
+## 方案比较
 
-1. **Directional request with target approval (chosen).** Each confirmed request grants the requester permission to book for the target. It matches the requested one-way permission and works across devices with server persistence.
-2. **Symmetric family link.** Both accounts gain booking permission after one approval. This grants more authority than requested.
-3. **Client-only relationship state.** It is quick to prototype, but cannot support cross-device requests, confirmation, or revocation.
+1. **单向请求、目标确认（采用）。** 每次确认只允许请求方为目标方预约，符合已确认的单向授权规则，并通过服务端持久化支持跨设备使用。
+2. **对称家庭关系。** 一方确认后双方都能代预约，会授予超出需求的权限。
+3. **仅在客户端保存关系。** 实现较快，但无法支持跨设备请求、确认和撤销。
 
-## Account and Binding Model
+## 账号与绑定模型
 
-All ordinary accounts use role `user`; `guide` remains separate. During login, legacy `elder` and `family` values are normalized to `user`. Role and permissions remain server-controlled. Existing configured family patient entries that do not map to authenticated accounts are not silently promoted to bindings; operators must map them to account IDs or users must create a new binding.
+所有普通账号使用 `user` 角色，`guide`（陪诊师）角色保持独立。登录时将旧的 `elder` 和 `family` 角色统一映射为 `user`。角色和权限由服务端控制。现有配置中若家庭成员没有对应的已登录账号，不会自动将其升级为绑定关系；运营方必须配置其账号 ID，或由用户重新发起绑定并等待对方确认。
 
-The server keeps a persistent account directory keyed by the existing stable user ID derived from the WeChat OpenID. It stores the display name, role, and an HMAC-SHA-256 lookup hash of a verified phone number normalized to country code plus digits. Raw phone numbers are not returned from lookup APIs. Phone verification uses the WeChat `getPhoneNumber` code exchanged by the server; exact phone lookup is rate-limited and returns only the minimum identity data needed to confirm a request. A dedicated `PHONE_LOOKUP_SECRET` is required to create or search phone hashes; phone binding fails closed when it is not configured.
+服务端维护持久化账号目录，使用现有由微信 OpenID 派生的稳定用户 ID 作为账号标识。目录保存显示名称、角色，以及已验证手机号的 HMAC-SHA-256 查询哈希。手机号先统一为“国家／地区代码加数字”的格式，再计算哈希。查询接口不会返回原始手机号。手机号验证使用微信 `getPhoneNumber` 返回的 code，由服务端向微信换取号码。手机号精确查询需限流，并且只返回发起绑定所需的最少身份信息。必须配置专用服务端密钥 `PHONE_LOOKUP_SECRET` 才能生成或查询手机号哈希；未配置时，手机号绑定应拒绝执行。
 
-A user can also generate a short-lived invitation QR code. The opaque invitation token is stored hashed, expires after 15 minutes, and can be redeemed once. Scanning the QR identifies the target account; it does not create a binding by itself.
+用户也可以生成短时有效的邀请二维码。服务端只保存不透明邀请码的哈希；邀请码 15 分钟后过期，且只能兑换一次。扫描二维码只会识别目标账号，不会自动建立绑定。
 
-Binding flow:
+绑定流程：
 
-1. User A looks up user B by verified phone or scans B's invitation QR/code.
-2. A submits a binding request. The request is recorded as pending and shown in B's incoming requests.
-3. B accepts or rejects. On acceptance, the relationship becomes active in the A-to-B direction only.
-4. A may then select B as the patient for an appointment. B does not thereby gain permission to book for A.
-5. To reverse the permission, B submits a separate request to A. Either participant may revoke an active relationship; revocation prevents new proxy bookings but does not cancel existing orders.
+1. 用户 A 通过已验证手机号查找用户 B，或扫描 B 的邀请二维码／邀请码。
+2. A 发起绑定请求。服务端将请求保存为待处理状态，并展示给 B。
+3. B 接受或拒绝请求。接受后只建立 A 指向 B 的有效关系。
+4. A 可以选择 B 作为预约服务对象。B 不会因此获得为 A 预约的权限。
+5. 如需反向授权，B 必须另行向 A 发起请求。任一方都可以撤销有效关系；撤销后不能创建新的代预约订单，但不会取消已有订单。
 
-Duplicate pending or active requests are rejected. Rejected, expired, or revoked requests may be followed by a new request. Request creation, phone lookup, invite generation, and acceptance are rate-limited.
+重复的待处理请求或有效关系应被拒绝。请求被拒绝、邀请码过期或关系被撤销后，可以重新发起请求。绑定请求、手机号查询、邀请码生成和请求确认均需限流。
 
-## Appointment and Privacy Rules
+## 预约与隐私规则
 
-`GET /patients` returns the authenticated user's own account plus targets in that user's active outgoing bindings. The service derives a target's display name from its account record and ignores a client-supplied patient name. `POST /orders` accepts `self` or an account ID with an active outgoing binding. Orders remain owned by the account that created them, matching the current family-booking ownership model; the target does not gain access to the requester's account or orders.
+`GET /patients` 返回当前用户本人，以及其有效单向绑定中作为目标方的账号。服务端根据账号目录生成目标用户的显示名称，不信任客户端传入的患者姓名。`POST /orders` 只接受 `self` 或存在有效单向绑定的账号 ID。订单仍归创建订单的账号所有，与当前家属代预约的订单归属方式一致；目标用户不会因此获得访问请求方账号或订单的权限。
 
-Medical records remain account-owned. Binding does not grant record access. Remove the record-sharing page, its entry point, and grant/revoke client calls and API contract. Do not add a sharing endpoint. Existing record endpoints must remain scoped to the authenticated owner. Reminders also remain account-owned; binding does not share reminders.
+病历仍归账号本人所有。建立绑定不授予病历访问权。移除病历分享页面、入口，以及客户端的授权创建／撤销调用和相关 API 文档，不新增病历分享接口。现有病历接口必须继续按当前登录账号隔离。提醒也归账号本人所有，绑定不会共享提醒。
 
-## Mini Program Experience
+## 小程序交互
 
-- Home and account pages use the same user wording and features regardless of age or family relationship.
-- The old family page becomes a binding center with sections for outgoing bindings, incoming requests, and pending outgoing requests.
-- The binding center supports verified-phone lookup, QR scanning, showing the current user's expiring binding code, accept/reject, and revoke actions.
-- Booking offers self and active outgoing binding targets. Existing guide-only pages and actions remain unchanged.
-- Remove the elder/family role switch. Any local role selector used for guide-workbench testing may only distinguish `user` and `guide`.
-- Remove visible notices and action labels that say data or behavior is local simulation/demo. Keep factual development-mode details in technical documentation.
-- Remove the record-sharing page from app routes and remove the share button from record details.
+- 首页和“我的”使用统一的用户文案和功能，不区分长者或家属身份。
+- 原家庭页改为绑定中心，分别展示我发起的绑定、待我处理的请求和待确认的发出请求。
+- 绑定中心支持已验证手机号查找、扫码、展示当前用户的限时绑定码，以及接受、拒绝和撤销操作。
+- 预约时可选择本人或有效的单向绑定对象。现有仅陪诊师可用的页面和操作保持不变。
+- 移除长者／家属身份切换。若为本地陪诊师工作台测试保留身份选择，只能在 `user` 和 `guide` 之间切换。
+- 清除面向用户的本机模拟、演示数据等提示和操作文案；技术文档仍可说明开发模式的实际行为。
+- 从小程序页面路由中移除病历分享页，并从病历详情中移除分享按钮。
 
-## Service and Storage Changes
+## 服务端与存储改动
 
-Add persistent `users`, directional `bindings`, and expiring `binding_invites` tables. Store binding state (`pending`, `active`, `rejected`, `revoked`) and timestamps. The invite token and normalized phone lookup value are stored as keyed hashes. Existing hashed user IDs remain stable, so existing order ownership is preserved. `PHONE_LOOKUP_SECRET` is a new server-only setting and is never returned to the mini program.
+新增持久化的 `users`、有方向的 `bindings` 和带有效期的 `binding_invites` 表。绑定状态包括 `pending`（待处理）、`active`（有效）、`rejected`（已拒绝）和 `revoked`（已撤销），并记录相应时间。邀请码和规范化手机号都以带密钥的哈希形式保存。现有哈希用户 ID 保持稳定，以保留已有订单的创建者归属。新增的 `PHONE_LOOKUP_SECRET` 只保存在服务端，不返回给小程序。
 
-Add authenticated service operations for:
+新增以下需登录的服务端操作：
 
-- verifying and saving the account's phone through a WeChat phone-number code;
-- exact lookup by a verified phone;
-- creating and redeeming one-time binding invitations;
-- listing incoming/outgoing requests and active relationships;
-- accepting, rejecting, and revoking a directional binding.
+- 使用微信手机号 code 验证并保存账号手机号；
+- 根据已验证手机号精确查找账号；
+- 创建和兑换一次性绑定邀请；
+- 查询收到的请求、发出的请求和有效关系；
+- 接受、拒绝和撤销单向绑定。
 
-The mini program calls these through its API/store layer. QR generation uses the WeChat mini-program-code API with the existing AppID/AppSecret configuration. Server tests inject provider responses; live phone and QR calls require configured WeChat credentials and a registered mini-program page.
+小程序通过 API／store 层调用这些操作。二维码由微信小程序码 API 生成，使用现有 AppID／AppSecret 配置。服务端测试通过替代响应注入微信接口；实际手机号验证和二维码生成需要配置微信凭证并注册对应小程序页面。
 
-## Compatibility and Migration
+## 兼容与迁移
 
-- Normalize legacy `elder` and `family` roles at login and when reading an unexpired legacy session.
-- Keep guide accounts, guide orders, and guide permissions unchanged.
-- Preserve existing order records and their creator ownership.
-- Do not infer a target account from a configured family member's display name. Legacy configured patients need an explicit account-ID mapping or a fresh accepted binding before they can be selected for new proxy bookings.
-- Remove stale API documentation for family invitations and record grants; document the new binding and phone-verification contracts.
+- 登录时将旧的 `elder`、`family` 角色映射为 `user`；读取尚未过期的旧会话时也做相同兼容。
+- 陪诊师账号、陪诊师订单和陪诊师权限保持不变。
+- 保留已有订单记录及其创建者归属。
+- 不根据配置中的家庭成员姓名推断目标账号。旧配置中的服务对象必须明确映射到账号 ID，或经双方重新建立有效绑定后，才能用于新代预约。
+- 删除已过时的家庭邀请和病历授权 API 文档，记录新的绑定与手机号验证接口约定。
 
-## Verification
+## 验证要求
 
-Server tests must cover role normalization, verified-phone lookup, invitation expiry and one-time use, duplicate requests, accept/reject/revoke transitions, directional booking permission, self-booking, and denial of unrelated patient IDs. Tests must also prove that binding does not enable record access or record grants. Mini program checks must verify unified role labels, binding controls, removal of record-sharing navigation, and absence of local-simulation annotations in user-facing markup.
+服务端测试需覆盖角色映射、已验证手机号查询、邀请码过期和一次性使用、重复请求、接受／拒绝／撤销状态转换、单向代预约权限、本人预约，以及拒绝无关患者 ID。测试还要证明绑定不会开放病历访问或创建病历授权。小程序检查需验证身份文案统一、绑定操作完整、不再出现病历分享入口，并且面向用户的标记中不再包含本机模拟提示。
 
-Run the existing Node test suite, project validator, WXML checker, and HTTP smoke test. Real WeChat phone verification and QR generation cannot be confirmed without configured credentials; provider calls will be covered with test doubles.
+运行现有 Node 测试套件、项目校验器、WXML 检查器和 HTTP 冒烟测试。没有已配置的微信凭证时，无法验证真实手机号验证和二维码生成；相关服务端逻辑将使用测试替身覆盖。
 
-## Out of Scope
+## 不在本次范围内
 
-This change does not deploy the service, configure production WeChat credentials, add medical-record upload or persistent storage, add payment, or change guide review and settlement workflows. Existing record reads remain scoped to the signed-in account, and no record-sharing capability is retained or introduced. Any later storage implementation must keep an owner account ID on each record and provide no cross-account grant path.
+本次不部署服务、不配置生产微信凭证、不新增病历上传或持久化存储、不增加支付，也不改动陪诊师审核和结算流程。现有病历读取仍仅限当前登录账号，不保留或新增病历分享能力。后续若实现病历存储，每条病历都必须记录所属账号 ID，且不得提供跨账号授权路径。
