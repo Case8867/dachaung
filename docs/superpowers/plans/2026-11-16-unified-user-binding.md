@@ -95,20 +95,20 @@
 - 修改：`docs/api-contract.md`、`server/README.md`、`docs/miniapp/progress.md`、`docs/miniapp/change-design.md`，更新身份、绑定、病历边界与产品名称说明。
 - 测试：新增或更新 `tests/ui.test.js` 和 `tests/api.test.js`，验证旧角色映射、分享调用移除及统一文案。
 
-- [ ] **步骤 1：写失败测试。** 测试旧 `elder`/`family` 存储值启动后显示 `user`；病历页面没有分享入口；API 模块不暴露病历授权方法；用户可见 WXML 不包含“本机模拟”“仅本机”等注解。
-- [ ] **步骤 2：运行测试确认失败。** 执行 `node --test tests/ui.test.js tests/api.test.js`，预期新增断言失败。
-- [ ] **步骤 3：统一身份与品牌。** 把旧本地 `demoRole` 迁移为 `user` 或 `guide`；首页和“我的”不再区分长者／家属；统一产品标题为“安程医伴”。不改变业务示例数据，只清理明确的本机演示提示和样例标签。
-- [ ] **步骤 4：移除分享能力入口。** 删除分享页文件和路由，移除 record detail 分享按钮及客户端授权方法；服务端病历接口保持 owner-only 的空态／未配置行为，不新增共享权限。
-- [ ] **步骤 5：更新 API 与运行文档。** 删除旧 `/family/invitations`、病历 grants 预留约定，记录新绑定 API 和 `PHONE_LOOKUP_SECRET`；说明微信公众平台需人工核验“安程医伴”的名称可用性。
-- [ ] **步骤 6：运行聚焦测试。** 执行 `node --test tests/ui.test.js tests/api.test.js tests/store.test.js tests/upgrade.test.js`，预期全部通过。
+- [x] **步骤 1：写失败测试。** 测试旧 `elder`/`family` 存储值启动后显示 `user`；病历页面没有分享入口；API 模块不暴露病历授权方法；用户可见 WXML 不包含“本机模拟”“仅本机”等注解。
+- [x] **步骤 2：运行测试确认失败。** 执行 `node --test tests/ui.test.js tests/api.test.js`，预期新增断言失败。
+- [x] **步骤 3：统一身份与品牌。** 把旧本地 `demoRole` 迁移为 `user` 或 `guide`；首页和“我的”不再区分长者／家属；统一产品标题为“安程医伴”。不改变业务示例数据，只清理明确的本机演示提示和样例标签。
+- [x] **步骤 4：移除分享能力入口。** 删除分享页文件和路由，移除 record detail 分享按钮及客户端授权方法；服务端病历接口保持 owner-only 的空态／未配置行为，不新增共享权限。
+- [x] **步骤 5：更新 API 与运行文档。** 删除旧 `/family/invitations`、病历 grants 预留约定，记录新绑定 API 和 `PHONE_LOOKUP_SECRET`；说明微信公众平台需人工核验“安程医伴”的名称可用性。
+- [x] **步骤 6：运行聚焦测试。** 执行 `node --test tests/ui.test.js tests/api.test.js tests/store.test.js tests/upgrade.test.js`，预期全部通过。
 
 ### 任务 6：全量验证与文档收尾
 
 **文件：**
 - 修改：`README.md` 与 `docs/miniapp/test-report.md`，反映已实现内容、真实微信能力的配置前提和验证边界。
 
-- [ ] **步骤 1：运行全部 Node 测试。** 执行 `node --test --test-isolation=none tests/api.test.js tests/store.test.js tests/upgrade.test.js tests/server.test.js tests/ui.test.js tests/bindings-ui.test.js`，预期通过。
-- [ ] **步骤 2：运行项目和模板校验。** 执行 `python tools/check-project.py`、`./tools/check-wxml.ps1`、`python tools/http-smoke.py`，预期全部成功。
-- [ ] **步骤 3：检查敏感和旧文案。** 执行 `rg -n "安心陪诊|本机模拟|仅本机模拟|createGrant|revokeGrant|/family/invitations" miniprogram server README.md docs`；产品代码不再出现旧品牌或病历授权接口，技术历史说明若保留必须明确标记为历史。
-- [ ] **步骤 4：审阅最终差异。** 执行 `git diff --check` 和 `git status --short`，确认无凭证、手机号明文和非任务文件改动。
-- [ ] **步骤 5：提交实现。** 按服务端、绑定 UI、预约权限和最终文档分组提交，确保每个提交都包含对应通过的测试。
+- [x] **步骤 1：运行全部 Node 测试。** 执行 `node --test --test-isolation=none tests/api.test.js tests/store.test.js tests/upgrade.test.js tests/server.test.js tests/ui.test.js tests/bindings-ui.test.js`，结果 41 项通过、0 失败。
+- [x] **步骤 2：运行项目和模板校验。** 执行 `python tools/check-project.py`、`./tools/check-wxml.ps1`、`python tools/http-smoke.py`，结果分别为 37 scripts、19 WXML files 和 HTTP smoke 全部通过。
+- [x] **步骤 3：检查敏感和旧文案。** 扫描确认产品代码无旧品牌、用户可见本机模拟/合成数据标注、病历 grants 客户端方法或旧 `/family/invitations` 接口；设计/计划文档中的历史约束说明保留。
+- [x] **步骤 4：审阅最终差异。** `git diff --check` 通过；差异仅涉及 README、测试报告及本任务的计划/进度/报告文件，未发现凭证或手机号明文。
+- [x] **步骤 5：提交文档与验证报告。** 全量验证通过后提交 README、测试报告、计划更新、进度与 Task 6 报告。

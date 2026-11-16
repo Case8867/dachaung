@@ -48,3 +48,6 @@
 - Task 3: complete (existing commit `55e1dd9`; marked complete in plan).
 - Task 4: complete (existing commit `14c391f`; marked complete in plan).
 - Task 5: complete (implementation and report committed in this worktree).
+- Task 5: fix round 1/5 (2 addressed, 0 open; local demo records/reminders isolated by role and grants placeholder removed; commits `cc7fdd5..498ba91`).
+- Task 5: complete (commits `14c391f..498ba91`, review clean).
+- Task 6: complete (full validation passed; README, test report, plan and closeout report committed).
