@@ -64,11 +64,11 @@
 
 **接口约定：** store 暴露 `listBindings()`、`lookupBindingPhone(phone)`、`createBinding(targetId)`、`createBindingInvite()`、`redeemBindingInvite(token)`、`respondBinding(id, action)`。小程序用 `wx.scanCode` 读取二维码 scene；微信 `getPhoneNumber` 事件中的 code 交由服务端验证。
 
-- [ ] **步骤 1：写失败测试。** 验证来访请求、已发请求、有效关系分别进入对应列表；手机号查找结果只有确认后才创建请求；邀请码兑换只选中目标、不自动绑定。
-- [ ] **步骤 2：运行新增测试确认失败。** 执行 `node --test tests/bindings-ui.test.js`，预期 store 方法不存在。
-- [ ] **步骤 3：添加 API/store 方法。** API 层只传输微信 code、目标 ID、邀请码和输入手机号；store 负责统一请求及 demo/API 模式的数据来源。
-- [ ] **步骤 4：改造绑定中心。** 页面提供手机号绑定、微信手机号授权、扫码、展示本人的限时码、接收请求的接受／拒绝、出向请求状态和有效关系撤销；所有动作显示加载与错误反馈，手机号仅显示脱敏结果。
-- [ ] **步骤 5：运行测试与 WXML 检查。** 执行 `node --test tests/bindings-ui.test.js tests/ui.test.js` 和 `./tools/check-wxml.ps1`，预期测试通过且模板编译无错误。
+- [x] **步骤 1：写失败测试。** 验证来访请求、已发请求、有效关系分别进入对应列表；手机号查找结果只有确认后才创建请求；邀请码兑换只选中目标、不自动绑定。
+- [x] **步骤 2：运行新增测试确认失败。** 执行 `node --test tests/bindings-ui.test.js`，预期 store 方法不存在。
+- [x] **步骤 3：添加 API/store 方法。** API 层只传输微信 code、目标 ID、邀请码和输入手机号；store 负责统一请求及 demo/API 模式的数据来源。
+- [x] **步骤 4：改造绑定中心。** 页面提供手机号绑定、微信手机号授权、扫码、展示本人的限时码、接收请求的接受／拒绝、出向请求状态和有效关系撤销；所有动作显示加载与错误反馈，手机号仅显示脱敏结果。
+- [x] **步骤 5：运行测试与 WXML 检查。** 执行 `node --test tests/bindings-ui.test.js tests/ui.test.js` 和 `./tools/check-wxml.ps1`，预期测试通过且模板编译无错误。
 
 ### 任务 4：代预约授权与账号隔离
 

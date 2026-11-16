@@ -1,1 +1,1 @@
-.person{font-size:32rpx;font-weight:700}
+.person{font-size:32rpx;font-weight:700}.action-gap{margin-top:18rpx}.target-result{border-top:2rpx solid #cbd9d1;margin-top:24rpx;padding-top:20rpx}.phone-state{margin-top:18rpx}.qr-actions{margin-top:20rpx}.qr-actions .btn{min-width:0;flex:1}.invite-code{text-align:center;margin-top:24rpx}.qr-image{display:block;width:360rpx;height:360rpx;max-width:100%;margin:0 auto 16rpx;background:#fff}.binding-item{margin-bottom:18rpx}.compact-empty{padding:22rpx 10rpx}

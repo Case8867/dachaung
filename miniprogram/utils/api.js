@@ -33,6 +33,16 @@ function createOrder(order) {
 module.exports = {
   request, validateOrder, createOrder,
   bootstrap: (code) => request('/auth/wechat', 'POST', { code }, true),
+  verifyPhoneNumber: (code) => request('/account/phone', 'POST', { code }),
+  lookupBindingPhone: (phone) => request('/bindings/lookup-phone', 'POST', { phone }),
+  listBindings: () => request('/bindings'),
+  createBinding: (targetId) => request('/bindings', 'POST', { targetId }),
+  createBindingInvite: () => request('/bindings/invites', 'POST'),
+  redeemBindingInvite: (token) => request('/bindings/invites/redeem', 'POST', { token }),
+  respondBinding: (id, action) => {
+    if (!['accept', 'reject', 'revoke'].includes(action)) return Promise.reject(new Error('绑定操作无效'));
+    return request('/bindings/' + encodeURIComponent(id) + '/' + action, 'POST');
+  },
   listOrders: () => request('/orders'),
   listAvailableOrders: () => request('/orders/available'),
   getOrder: (id) => request('/orders/' + encodeURIComponent(id)),

@@ -126,6 +126,13 @@ async function agentReply(messages) {
 
 module.exports = {
   mode: config.mode, listOrders: () => config.mode === 'api' ? api.listOrders() : Promise.resolve(localData().orders.filter(visible)),
+  verifyPhoneNumber: (code) => config.mode === 'api' ? api.verifyPhoneNumber(code) : Promise.reject(new Error('账号服务暂不可用')),
+  lookupBindingPhone: (phone) => config.mode === 'api' ? api.lookupBindingPhone(phone) : Promise.reject(new Error('账号服务暂不可用')),
+  listBindings: () => config.mode === 'api' ? api.listBindings() : Promise.resolve({ incoming: [], outgoing: [] }),
+  createBinding: (targetId) => config.mode === 'api' ? api.createBinding(targetId) : Promise.reject(new Error('账号服务暂不可用')),
+  createBindingInvite: () => config.mode === 'api' ? api.createBindingInvite() : Promise.reject(new Error('账号服务暂不可用')),
+  redeemBindingInvite: (token) => config.mode === 'api' ? api.redeemBindingInvite(token) : Promise.reject(new Error('账号服务暂不可用')),
+  respondBinding: (id, action) => config.mode === 'api' ? api.respondBinding(id, action) : Promise.reject(new Error('账号服务暂不可用')),
   listAvailableOrders: () => config.mode === 'api' ? api.listAvailableOrders() : Promise.resolve(localData().orders.filter(x => x.status === 'pending' && visible(x))),
   getOrder: async (orderId) => config.mode === 'api' ? api.getOrder(orderId) : localData().orders.find(x => x.id === orderId && visible(x)),
   listRecords: () => list('records', api.listRecords),

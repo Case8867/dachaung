@@ -1,1 +1,54 @@
-<view class="page"><view class="hint">家庭成员关系不自动开放病历访问。订单代办与资料分享需要分别授权。</view><view wx:if="{{demo}}" class="hint">这里的家庭成员是合成演示数据。</view><view wx:if="{{loading}}" class="empty">正在加载...</view><view wx:elif="{{error}}" class="empty">{{error}}<button class="btn secondary" bindtap="refresh">重试</button></view><view wx:elif="{{!family.length}}" class="empty">暂无已确认的家庭成员</view><view wx:else class="card"><view wx:for="{{family}}" wx:key="id" class="item"><view class="row"><text class="person">{{item.name}}</text><text class="tag">{{item.status==='confirmed'?'已确认':'待确认'}}</text></view><view class="muted">{{item.relation}}</view></view></view><button class="btn secondary" bindtap="invite">邀请家庭成员</button></view>
+<view class="page">
+  <view class="card">
+    <view class="card-title">绑定家人</view>
+    <view class="muted">对方确认后，你可以为对方预约陪诊。病历资料始终只保存在本人账号。</view>
+    <view class="field-label">手机号查找</view>
+    <input class="field" type="text" value="{{phone}}" bindinput="phoneInput" maxlength="20" placeholder="输入对方已验证的手机号" />
+    <button class="btn secondary action-gap" bindtap="lookupPhone" loading="{{busy}}" disabled="{{busy||!phone}}">查找账号</button>
+    <view wx:if="{{verifiedPhone}}" class="muted phone-state">我的手机号：{{verifiedPhone}}</view>
+    <button wx:else class="btn secondary action-gap" open-type="getPhoneNumber" bindgetphonenumber="verifyPhone" disabled="{{busy}}">验证我的手机号</button>
+  </view>
+
+  <view class="section-head"><text>二维码绑定</text></view>
+  <view class="card">
+    <view class="muted">展示你的绑定码，或扫描家人的绑定码。扫描后仍需确认并发送请求。</view>
+    <view class="actions qr-actions">
+      <button class="btn" bindtap="showInvite" loading="{{busy}}" disabled="{{busy}}">生成我的绑定码</button>
+      <button class="btn secondary" bindtap="scan" disabled="{{busy}}">扫描绑定码</button>
+    </view>
+    <view wx:if="{{inviteImagePath}}" class="invite-code">
+      <image class="qr-image" src="{{inviteImagePath}}" mode="aspectFit" aria-label="限时绑定二维码" />
+      <view class="muted">有效期至 {{invite.expiresAt}}</view>
+    </view>
+  </view>
+
+  <view wx:if="{{foundTarget}}" class="card target-result">
+    <view class="row"><text class="person">{{foundTarget.name}}</text><text class="tag">已找到</text></view>
+    <view class="muted">发起后，对方需要在自己的账号中确认。</view>
+    <button class="btn action-gap" bindtap="createBinding" loading="{{busy}}" disabled="{{busy}}">向此用户发起绑定</button>
+  </view>
+
+  <view wx:if="{{loading}}" class="empty">正在加载绑定关系…</view>
+  <view wx:elif="{{error}}" class="error-text">{{error}}<button class="btn secondary" bindtap="refresh">重新加载</button></view>
+
+  <view class="section-head"><text>收到的绑定</text></view>
+  <view wx:if="{{!incoming.length&&!loading}}" class="empty compact-empty">暂无待处理请求</view>
+  <view wx:for="{{incoming}}" wx:key="id" class="card binding-item">
+    <view class="row"><text class="person">{{item.name}}</text><text class="tag {{item.state==='pending'?'warn':''}}">{{item.state==='pending'?'请求绑定':item.state==='active'?'已绑定':item.state==='rejected'?'已拒绝':'已解除'}}</text></view>
+    <view wx:if="{{item.state==='pending'}}" class="muted">确认后，{{item.name}}可以替你预约陪诊；病历不会共享。</view>
+    <view wx:if="{{item.state==='active'}}" class="muted">{{item.name}}可以为你预约陪诊，病历不会共享。</view>
+    <view wx:if="{{item.state==='pending'}}" class="actions action-gap">
+      <button class="btn" bindtap="respond" data-id="{{item.id}}" data-action="accept" disabled="{{busy}}">接受</button>
+      <button class="btn secondary" bindtap="respond" data-id="{{item.id}}" data-action="reject" disabled="{{busy}}">拒绝</button>
+    </view>
+    <button wx:if="{{item.state==='active'}}" class="btn danger action-gap" bindtap="respond" data-id="{{item.id}}" data-action="revoke" disabled="{{busy}}">解除绑定</button>
+  </view>
+
+  <view class="section-head"><text>我发起的绑定</text></view>
+  <view wx:if="{{!outgoing.length&&!loading}}" class="empty compact-empty">暂无绑定关系</view>
+  <view wx:for="{{outgoing}}" wx:key="id" class="card binding-item">
+    <view class="row"><text class="person">{{item.name}}</text><text class="tag {{item.state==='active'?'':'warn'}}">{{item.state==='active'?'已绑定':item.state==='pending'?'等待确认':item.state==='rejected'?'已拒绝':'已解除'}}</text></view>
+    <view wx:if="{{item.state==='active'}}" class="muted">你可以为此用户预约陪诊，病历不会共享。</view>
+    <button wx:if="{{item.state==='active'}}" class="btn danger action-gap" bindtap="respond" data-id="{{item.id}}" data-action="revoke" disabled="{{busy}}">解除绑定</button>
+  </view>
+</view>
