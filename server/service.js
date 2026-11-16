@@ -1,4 +1,4 @@
-const { randomUUID, randomBytes, createHash } = require('node:crypto');
+const { randomUUID, randomBytes, createHash, createHmac } = require('node:crypto');
 const { openDatabase } = require('./database');
 const { providers, check, ServiceError } = require('./providers');
 const time = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
@@ -9,10 +9,12 @@ function createService({ dbPath = ':memory:', directory = {}, env = process.env,
   const hospitals = directory.hospitals || [], doctors = directory.doctors || [], guides = directory.guides || [];
   function userFor(token) {
     const session = db.prepare('SELECT user_json FROM sessions WHERE token=? AND expires>?').get(token || '', Date.now());
-    check(session, '请先登录或重新登录', 401); const user = JSON.parse(session.user_json);
+    check(session, '请先登录或重新登录', 401); const user = normalizeUser(JSON.parse(session.user_json));
+    db.prepare('INSERT INTO users(id,name,role) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,role=excluded.role').run(user.id, user.name || '本人', user.role);
     if (user.role === 'guide') check(guides.some(g => g.id === user.guideId && g.reviewStatus === 'approved'), '陪诊师身份未通过审核', 403);
     return user;
   }
+  function normalizeUser(user) { if (user.role === 'elder' || user.role === 'family') user.role = 'user'; return user; }
   function rate(user, name, max) { const key = user.id + ':' + name, cutoff = Date.now() - 60000; const entries = (recent.get(key) || []).filter(t => t > cutoff); check(entries.length < max, '操作过于频繁，请稍后重试', 429); entries.push(Date.now()); recent.set(key, entries); if (recent.size > 10000) for (const [k,v] of recent) if (!v.some(t => t > cutoff)) recent.delete(k); }
   function getOrder(id) { const row = db.prepare('SELECT body FROM orders WHERE id=?').get(id); check(row, '订单不存在', 404); return JSON.parse(row.body); }
   function participant(order, user) { return order.ownerId === user.id || (user.role === 'guide' && order.guideId === user.guideId); }
@@ -31,9 +33,10 @@ function createService({ dbPath = ':memory:', directory = {}, env = process.env,
       check(safeText(body.code, 256), '微信登录凭证无效');
       const identity = await (exchangeCode || upstream.exchangeCode)(body.code); check(identity && identity.openid, '微信登录失败', 401);
       const configured = (directory.users || []).find(u => u.openid === identity.openid);
-      const user = { ...(configured || { name: '本人', role: 'elder' }), id: createHash('sha256').update(identity.openid).digest('hex') };
-      check(['elder', 'family', 'guide'].includes(user.role), '账号角色未配置', 403);
+      const user = normalizeUser({ ...(configured || { name: '本人', role: 'user' }), id: createHash('sha256').update(identity.openid).digest('hex') });
+      check(['user', 'guide'].includes(user.role), '账号角色未配置', 403);
       delete user.openid;
+      db.prepare('INSERT INTO users(id,name,role) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,role=excluded.role').run(user.id, user.name || '本人', user.role);
       const sessionToken = randomBytes(32).toString('hex');
       db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now());
       db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(sessionToken, JSON.stringify(user), Date.now() + 2 * 3600000);
@@ -41,6 +44,15 @@ function createService({ dbPath = ':memory:', directory = {}, env = process.env,
     }
     const user = userFor(token); rate(user, 'requests', 180);
     if (method === 'POST' && path === '/auth/logout') { db.prepare('DELETE FROM sessions WHERE token=?').run(token); return { ok: true }; }
+    if (method === 'POST' && path === '/account/phone') {
+      check(user.role === 'user', '仅用户账号可绑定手机号', 403);
+      check(env.PHONE_LOOKUP_SECRET && env.PHONE_LOOKUP_SECRET.length >= 32, '手机号查询服务未配置', 503);
+      const verified = await upstream.exchangePhoneCode(body.code);
+      const phoneHash = createHmac('sha256', env.PHONE_LOOKUP_SECRET).update(verified.phone).digest('hex');
+      try { db.prepare('UPDATE users SET phone_hash=? WHERE id=?').run(phoneHash, user.id); }
+      catch (error) { if (/UNIQUE/.test(error.message)) throw new ServiceError(409, '该手机号已绑定其他账号'); throw error; }
+      return { verified: true, maskedPhone: '+' + verified.countryCode + ' **** ****' + verified.purePhoneNumber.slice(-2) };
+    }
     if (method === 'GET' && path === '/patients') return patients(user);
     if (method === 'GET' && path === '/location/reverse') { rate(user, 'map', 30); return upstream.reverse(q); }
     if (method === 'GET' && path === '/directory/hospitals') {

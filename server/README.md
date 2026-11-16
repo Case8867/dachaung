@@ -19,6 +19,7 @@ node --env-file=server/.env server/index.js
 | 配置 | 用途 |
 | --- | --- |
 | `WECHAT_APP_ID`、`WECHAT_APP_SECRET` | 服务端将微信临时 code 换取身份。AppID 应与项目配置一致 |
+| `PHONE_LOOKUP_SECRET` | 手机号查询 HMAC 密钥，至少 32 字符；用于存储手机号哈希，不得下发到小程序 |
 | `DIRECTORY_FILE` | 本地已核验医院、科室、医生、陪诊师、授权服务对象与可信角色名录的 JSON 路径，相对启动目录 |
 | `TENCENT_MAP_KEY` | 可选腾讯位置服务 WebService key，用于逆地址解析与周边医院 POI |
 | `AI_AGENT_URL` | 可选 HTTPS 智能体网关地址 |

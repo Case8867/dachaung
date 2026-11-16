@@ -33,11 +33,11 @@
 
 **接口约定：** `POST /account/phone` 接受 `{code}`，服务端使用微信 `getuserphonenumber` 换取号码并保存 HMAC 哈希；成功返回 `{verified:true, maskedPhone}`。数据库账号以稳定 user ID 为主键，不保存手机号明文。
 
-- [ ] **步骤 1：先添加失败测试。** 登录四种配置身份时，普通账号响应角色均为 `user`，陪诊师仍是 `guide`；手机号服务只保存哈希，不返回明文。
-- [ ] **步骤 2：运行测试确认失败。** 执行 `node --test tests/server.test.js`，预期新增断言因角色映射、表结构和端点未实现而失败。
-- [ ] **步骤 3：实现账号迁移及 provider。** 在 `openDatabase` 创建 `users(id,name,role,phone_hash)`、`bindings(id,requester_id,target_id,state,created_at,updated_at)`、`binding_invites(token_hash,owner_id,expires,used_at)`，为绑定方向和邀请码哈希建立索引；登录 upsert 账号并规范化角色。微信凭证通过服务端 access token 缓存调用，失败返回明确 4xx/5xx `ServiceError`，禁止把凭证或手机号写入日志。
-- [ ] **步骤 4：运行测试确认通过。** 再执行 `node --test tests/server.test.js`，预期既有登录、订单和 AI 测试通过，新增角色与手机号验证测试通过。
-- [ ] **步骤 5：检查差异。** 执行 `git diff --check` 并检查无密钥或手机号日志。
+- [x] **步骤 1：先添加失败测试。** 登录四种配置身份时，普通账号响应角色均为 `user`，陪诊师仍是 `guide`；手机号服务只保存哈希，不返回明文。
+- [x] **步骤 2：运行测试确认失败。** 执行 `node --test tests/server.test.js`，预期新增断言因角色映射、表结构和端点未实现而失败。
+- [x] **步骤 3：实现账号迁移及 provider。** 在 `openDatabase` 创建 `users(id,name,role,phone_hash)`、`bindings(id,requester_id,target_id,state,created_at,updated_at)`、`binding_invites(token_hash,owner_id,expires,used_at)`，为绑定方向和邀请码哈希建立索引；登录 upsert 账号并规范化角色。微信凭证通过服务端 access token 缓存调用，失败返回明确 4xx/5xx `ServiceError`，禁止把凭证或手机号写入日志。
+- [x] **步骤 4：运行测试确认通过。** 再执行 `node --test tests/server.test.js`，预期既有登录、订单和 AI 测试通过，新增角色与手机号验证测试通过。
+- [x] **步骤 5：检查差异。** 执行 `git diff --check` 并检查无密钥或手机号日志。
 
 ### 任务 2：单向绑定服务端 API
 

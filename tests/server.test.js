@@ -8,11 +8,47 @@ const directory = {
   hospitals: [{ id: 'h1', name: '核验医院', city: '北京市', departments: ['内科'] }, { id: 'h2', name: '另一医院', city: '上海市', departments: ['外科'] }],
   doctors: [{ id: 'd1', name: '测试医生', hospitalId: 'h1', department: '内科' }],
   guides: [{ id: 'g1', name: '陪诊师一', city: '北京市', hospitalIds: ['h1'], reviewStatus: 'approved' }, { id: 'g2', name: '陪诊师二', city: '北京市', hospitalIds: ['h1'], reviewStatus: 'approved' }],
-  users: [{ openid: 'user-a', name: '用户甲', role: 'elder' }, { openid: 'user-b', name: '用户乙', role: 'elder' }, { openid: 'guide-a', name: '陪诊师一', role: 'guide', guideId: 'g1' }, { openid: 'guide-b', name: '陪诊师二', role: 'guide', guideId: 'g2' }],
+  users: [{ openid: 'user-a', name: '用户甲', role: 'elder' }, { openid: 'user-b', name: '用户乙', role: 'family' }, { openid: 'guide-a', name: '陪诊师一', role: 'guide', guideId: 'g1' }, { openid: 'guide-b', name: '陪诊师二', role: 'guide', guideId: 'g2' }],
 };
 const order = { patientId: 'self', hospitalId: 'h1', department: '内科', doctorId: 'd1', guideId: 'g1', visitAt: '2099-12-01 09:00', serviceItems: ['陪同挂号'], budgetMin: 100, budgetMax: 200 };
 async function login(s, code) { return (await s.dispatch('POST', '/auth/wechat', { code, role: 'guide' })).token; }
 const options = { directory, env: {}, exchangeCode: async code => ({ openid: code }), dbPath: ':memory:' };
+
+test('legacy elder and family accounts are exposed as one user role', async () => {
+  const s = factory.createService(options);
+  try {
+    const elder = await s.dispatch('POST', '/auth/wechat', { code: 'user-a' });
+    const family = await s.dispatch('POST', '/auth/wechat', { code: 'user-b' });
+    const guide = await s.dispatch('POST', '/auth/wechat', { code: 'guide-a' });
+    assert.equal(elder.role, 'user'); assert.equal(family.role, 'user'); assert.equal(guide.role, 'guide');
+  } finally { s.close(); }
+});
+
+test('phone verification exchanges the WeChat code and only returns a masked number', async () => {
+  const calls = [];
+  const s = factory.createService({ ...options, env: { WECHAT_APP_ID: 'app-id', WECHAT_APP_SECRET: 'app-secret', PHONE_LOOKUP_SECRET: '0123456789abcdef0123456789abcdef' }, fetcher: async (url, request) => {
+    calls.push({ url, request });
+    if (url.includes('/cgi-bin/token')) return { ok: true, json: async () => ({ access_token: 'access-token', expires_in: 7200 }) };
+    if (url.includes('/wxa/business/getuserphonenumber')) return { ok: true, json: async () => ({ errcode: 0, phone_info: { phoneNumber: '+8613800138000', purePhoneNumber: '13800138000', countryCode: '86' } }) };
+    throw new Error('unexpected WeChat request');
+  } });
+  try {
+    const token = await login(s, 'user-a');
+    const result = await s.dispatch('POST', '/account/phone', { code: 'wx-phone-code' }, token);
+    assert.deepEqual(result, { verified: true, maskedPhone: '+86 **** ****00' });
+    assert.equal(calls.length, 2); assert.match(calls[1].url, /getuserphonenumber/);
+    assert.ok(calls[1].request.body.includes('wx-phone-code'));
+    assert.ok(!JSON.stringify(result).includes('13800138000'));
+  } finally { s.close(); }
+});
+
+test('phone verification fails closed without its HMAC secret', async () => {
+  const s = factory.createService(options);
+  try {
+    const token = await login(s, 'user-a');
+    await assert.rejects(s.dispatch('POST', '/account/phone', { code: 'wx-phone-code' }, token), /手机号查询服务未配置/);
+  } finally { s.close(); }
+});
 
 test('two authenticated participants exchange persistent messages; outsiders and other guides cannot read or accept', async () => {
   assert.equal(typeof factory.createService, 'function');
