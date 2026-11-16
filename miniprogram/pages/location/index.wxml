@@ -6,5 +6,5 @@
   <view wx:elif="{{searchError}}" class="error-text">{{searchError}}</view>
   <view wx:elif="{{query&&!results.length}}" class="empty">没有找到匹配的城市或医院</view>
   <view wx:if="{{results.length}}" class="search-results"><view wx:for="{{results}}" wx:key="id" class="search-result" hover-class="pressed" bindtap="chooseResult" data-id="{{item.id}}"><view class="result-icon">{{item.type==='city'?'市':'院'}}</view><view class="result-copy"><view class="result-name">{{item.label}}</view><view class="muted">{{item.type==='city'?'城市 · '+item.address:item.city+' · '+item.address}}</view></view><text class="result-arrow">›</text></view></view>
-  <view wx:else class="manual-choice"><view class="card-title">也可按省市区选择</view><picker mode="region" value="{{region}}" bindchange="region"><view class="region-choice">滚动选择省 / 市 / 区 <text>›</text></view></picker><view wx:if="{{demo}}" class="muted">演示目录目前覆盖北京、上海和广州。</view></view>
+  <view wx:else class="manual-choice"><view class="card-title">也可按省市区选择</view><picker mode="region" value="{{region}}" bindchange="region"><view class="region-choice">滚动选择省 / 市 / 区 <text>›</text></view></picker></view>
 </view>

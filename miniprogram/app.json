@@ -8,7 +8,6 @@
     "pages/detail/index",
     "pages/records/index",
     "pages/record-detail/index",
-    "pages/share/index",
     "pages/reminders/index",
     "pages/family/index",
     "pages/square/index",
@@ -23,7 +22,7 @@
   ],
   "lazyCodeLoading": "requiredComponents",
   "window": {
-    "navigationBarTitleText": "安心陪诊",
+    "navigationBarTitleText": "安程医伴",
     "navigationBarBackgroundColor": "#006b57",
     "navigationBarTextStyle": "white",
     "backgroundColor": "#eef3f0"

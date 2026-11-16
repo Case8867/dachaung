@@ -71,7 +71,7 @@ function providers(env, fetcher) {
       check(env.AI_AGENT_URL, 'AI 智能体服务未配置，请稍后再试', 503);
       let url; try { url = new URL(env.AI_AGENT_URL); } catch { throw new ServiceError(503, 'AI 服务地址配置无效'); }
       check(url.protocol === 'https:', 'AI 服务地址必须使用 HTTPS', 503);
-      const result = await json(url.href, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(env.AI_AGENT_TOKEN ? { Authorization: 'Bearer ' + env.AI_AGENT_TOKEN } : {}) }, body: JSON.stringify({ messages: [{ role: 'system', content: '你是安心陪诊的就医流程助手。帮助就诊准备、医院科室选择和陪诊流程。不得作诊断、开药、编造号源或宣称已经下单；不要索取身份证号。紧急症状建议立即联系当地急救服务。' }, ...messages] }) });
+      const result = await json(url.href, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(env.AI_AGENT_TOKEN ? { Authorization: 'Bearer ' + env.AI_AGENT_TOKEN } : {}) }, body: JSON.stringify({ messages: [{ role: 'system', content: '你是安程医伴的就医流程助手。帮助就诊准备、医院科室选择和陪诊流程。不得作诊断、开药、编造号源或宣称已经下单；不要索取身份证号。紧急症状建议立即联系当地急救服务。' }, ...messages] }) });
       check(typeof result.reply === 'string' && result.reply.trim() && result.reply.length <= 16000, '智能体返回内容无效，请重试', 502);
       return { reply: result.reply.trim(), demo: false };
     },

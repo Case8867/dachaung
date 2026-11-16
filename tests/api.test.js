@@ -9,6 +9,11 @@ test.beforeEach(() => { global.wx = {
 
 const api = require('../miniprogram/utils/api');
 
+test('record grant methods are not exposed by the client API', () => {
+  assert.equal('createGrant' in api, false);
+  assert.equal('revokeGrant' in api, false);
+});
+
 test('rejects invalid order budgets before a request', async () => {
   await assert.rejects(api.createOrder({ hospital: '医院', department: '科室', visitAt: '2026-12-01 09:00', budgetMin: 300, budgetMax: 200 }), /预算/);
 });

@@ -4,8 +4,7 @@ Page({
   onShow() { this.refresh(); },
   refresh() { ui.load(this, 'records', store.listRecords); },
   upload() {
-    if (ui.demo) return wx.showModal({ title: '演示模式', content: '为保护真实病历，连接后端并完成授权后才可上传照片。', showCancel: false });
-    if (ui.role() === 'family') return ui.notify(new Error('请先完成长者资料上传授权'));
+    if (ui.demo) return ui.notify(new Error('病历上传服务暂未配置'));
     if (!wx.getStorageSync('sessionToken')) return ui.notify(new Error('请先登录后上传'));
     const titles = ['门诊检查报告', '检验报告', '影像检查报告', '出院小结', '处方与用药记录', '其他就诊资料'];
     wx.showActionSheet({ itemList: titles, success: modal => {

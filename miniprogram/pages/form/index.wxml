@@ -1,5 +1,4 @@
 <view class="page">
-  <view wx:if="{{demo}}" class="hint">演示预约 · 医生与陪诊师均为示例，不产生真实预约或挂号。</view>
   <view class="location-bar" bindtap="changeCity"><view class="map-pin"><view class="map-pin-core"></view></view><text>{{cityLabel}}</text><text class="link">切换城市 ›</text></view>
   <view wx:if="{{notice}}" class="hint">{{notice}}</view><view class="step">第 {{step}} 步 / 4 · {{step===1?'服务对象':step===2?'就诊信息':step===3?'服务需求':'确认预约'}}</view>
   <view wx:if="{{loading}}" class="empty">正在准备可选信息…</view>

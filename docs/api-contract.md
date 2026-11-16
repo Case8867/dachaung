@@ -2,7 +2,7 @@
 
 基础地址：`https://<正式域名>/api/v1`。客户端入口为 `miniprogram/utils/api.js`；页面只调用 `utils/store.js`。所有响应为 `{ "code": 0, "message": "ok", "data": ... }`，非零 `code` 需返回可展示的 `message`。HTTP 401 表示会话失效，403 表示无权限，409 表示状态冲突，422 表示参数错误。列表当前期望直接返回数组，后端分页前须同步修改客户端。
 
-除登录外，请求携带 `Authorization: Bearer <sessionToken>`。`POST /auth/wechat` 接收 `{ "code": "wx.login 返回的临时 code" }`，后端向微信换取身份并创建短时会话，返回 `{ "token": "短时会话凭证", "role": "elder|family|guide" }`。不要把 `openid` 返回给客户端或接受客户端传来的 `openid` 作为身份依据。角色由后端管理和审核，演示模式的角色切换不得用于生产权限判断。会话过期与刷新策略需要后端确定。
+除登录外，请求携带 `Authorization: Bearer <sessionToken>`。`POST /auth/wechat` 接收 `{ "code": "wx.login 返回的临时 code" }`，后端向微信换取身份并创建短时会话，返回 `{ "token": "短时会话凭证", "role": "user|guide" }`。旧的 `elder`、`family` 账号统一映射为 `user`。不要把 `openid` 返回给客户端或接受客户端传来的 `openid` 作为身份依据。角色由后端管理和审核；开发模式的工作台切换不得用于生产权限判断。
 
 ## 端点
 
@@ -20,10 +20,15 @@
 | `GET /records` | 病历列表 | 有权查看的 `MedicalRecord[]` |
 | `GET /records/{id}` | 病历详情 | `MedicalRecord`，预览链接短时有效 |
 | `POST /records/upload` | 病历图片上传 | `multipart/form-data`，图片字段 `file`，文本字段 `title`，不超过 10 MB；返回 `MedicalRecord`。当前仅本人上传入口开放 |
-| `POST /records/{id}/grants` | 分享单份病历 | `{recipientId, expiresInDays: 7}`；返回授权记录 |
-| `POST /grants/{id}/revoke` | 撤销资料访问，预留 | 返回更新后的授权记录 |
-| `GET /family` | 家庭成员列表 | `FamilyMember[]`，仅已确认关系可作为服务对象或接收人 |
-| `POST /family/invitations` | 邀请家庭成员，预留 | 后端应生成不可猜测、短时邀请记录 |
+| `POST /account/phone` | 验证并保存手机号查询哈希 | `{code}`，返回 `{verified,maskedPhone}`；服务端向微信验证号码，原始号码不返回 |
+| `POST /bindings/lookup-phone` | 按已验证手机号查找用户 | `{phone}`，只返回 `{id,name}` |
+| `GET /bindings` | 查看绑定请求与关系 | `{incoming,outgoing}` |
+| `POST /bindings` | 发起单向绑定请求 | `{targetId}`；目标方确认后仅请求方可替目标方预约 |
+| `POST /bindings/invites` | 生成 15 分钟邀请 | 返回一次性 `{token,qrBase64,expiresAt}` |
+| `POST /bindings/invites/redeem` | 兑换邀请 | `{token}`，只识别目标账号，不自动建立绑定 |
+| `POST /bindings/{id}/accept` | 确认收到的请求 | 返回更新后的绑定 |
+| `POST /bindings/{id}/reject` | 拒绝收到的请求 | 返回更新后的绑定 |
+| `POST /bindings/{id}/revoke` | 撤销参与的绑定 | 返回更新后的绑定 |
 | `GET /reminders` | 提醒列表 | `Reminder[]` |
 | `POST /reminders` | 新建提醒 | `{title, content, remindAt}`；返回 `Reminder` |
 | `POST /reminders/{id}/complete` | 完成/恢复提醒 | 返回更新后的 `Reminder`；后端需定义切换语义 |
@@ -38,17 +43,17 @@
 ## 后端必须负责
 
 - `POST /orders/{id}/accept` 使用事务或条件更新，保证并发只能有一名导医成功；重复提交使用幂等键或去重策略。状态变更和审计事件同一事务保存。
-- 每个接口重复校验字段、订单归属、导医审核状态、家庭代办授权和病历分享授权。`patientId` 只能指向已授权长者；仅传姓名不能获得代办权限。导医广场不得暴露电话、完整病历或其他非履约必要信息。
-- 病历图片存私有存储，校验类型、大小和内容安全，预览只给短时授权链接。资料分享按人、按份、按期限授权，可撤销并审计；到期后拒绝访问。
+- 每个接口重复校验字段、订单归属、导医审核状态和绑定代预约授权。`patientId` 只能指向本人或有效出向绑定目标；仅传姓名不能获得代预约权限。导医广场不得暴露电话、完整病历或其他非履约必要信息。
+- 病历接口始终按当前账号 owner-only 隔离；绑定不授予病历访问权，客户端不提供病历分享入口或授权调用。病历服务未配置时返回空态／明确错误，不开放共享权限。
 - 金额、结算、评价、提醒和消息都以可信服务端状态为准。禁止把真实健康资料发给未审批的 AI 服务；AI 输出须保留来源和人工核对流程。
 - 服务端制定请求幂等、分页、会话刷新、隐私告知、数据留存与删除策略；上线前完成越权、并发接单、弱网、上传失败和撤权测试。
 
-原有接口见上表，新增接口见下文；标为“预留”的方法在 `api.js` 已声明，但页面尚未开放完整流程。后端响应字段变更时，优先在 `utils/store.js` 做适配，避免页面各自理解接口差异。
+后端响应字段变更时，优先在 `utils/store.js` 做适配，避免页面各自理解接口差异。手机号查找依赖服务端 `PHONE_LOOKUP_SECRET`，缺失时拒绝绑定操作。
 
 
 ## 本次新增接口与参考服务
 
-`server/` 已提供 Node.js 24 + SQLite 参考服务。新增陪诊/聊天/目录能力可运行；原有病历存储、家庭邀请、真实结算仍需专门后端，参考服务对未接入能力返回明确错误或空态。
+`server/` 已提供 Node.js 24 + SQLite 参考服务。陪诊、绑定、聊天和目录能力可运行；病历存储与真实结算仍需专门后端，参考服务对未接入能力返回明确错误或空态。所有非陪诊师账号为 `user`，陪诊师为 `guide`。产品名称候选为“安程医伴”，微信公众平台是否可注册须发布前人工核名，当前没有声称已核实可用。
 
 | 方法与路径 | 请求 / 返回 |
 | --- | --- |

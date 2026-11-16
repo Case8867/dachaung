@@ -207,7 +207,6 @@ function createService({ dbPath = ':memory:', directory = {}, env = process.env,
       }
       if (action === 'review' && method === 'POST') { check(order.ownerId === user.id && order.status === 'completed' && !order.review, '当前订单不能评价', 409); check([3,4,5].includes(body.rating) && typeof body.content === 'string' && body.content.length <= 500, '评价无效'); order.review = { rating: body.rating, content: body.content }; return saveOrder(order); }
     }
-    if (method === 'GET' && path === '/family') return (user.patients || []).filter(p => p.status === 'confirmed');
     if (method === 'GET' && path === '/records') return [];
     if (path.startsWith('/records') || path.startsWith('/grants')) throw new ServiceError(501, '病历存储与授权服务尚未配置');
     if (path === '/reminders') {

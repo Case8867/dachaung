@@ -1,5 +1,4 @@
 <view class="page">
-  <view wx:if="{{demo}}" class="hint">本机演示订单，不产生真实接单、服务或费用。</view>
   <view wx:if="{{loading}}" class="empty">正在加载...</view>
   <view wx:elif="{{error}}" class="empty">{{error}}<button class="btn secondary" bindtap="refresh">重试</button></view>
   <view wx:elif="{{!order}}" class="empty">订单不存在或无权查看</view>

@@ -1,7 +1,59 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const ui = require('../miniprogram/utils/ui');
 const config = require('../miniprogram/config');
+
+test('legacy local roles migrate to user while guide remains distinct', () => {
+  const storage = new Map();
+  let definition;
+  const wx = {
+    getStorageSync: key => storage.get(key),
+    setStorageSync: (key, value) => storage.set(key, value),
+  };
+  const source = fs.readFileSync(path.join(__dirname, '..', 'miniprogram', 'app.js'), 'utf8');
+  vm.runInNewContext(source, {
+    App: value => { definition = value; },
+    wx,
+    require: () => ({ mode: 'demo' }),
+  });
+  for (const legacyRole of ['elder', 'family']) {
+    storage.set('demoRole', legacyRole);
+    definition.globalData.role = 'user';
+    definition.onLaunch();
+    assert.equal(definition.globalData.role, 'user');
+    assert.equal(storage.get('demoRole'), 'user');
+  }
+  storage.set('demoRole', 'guide');
+  definition.onLaunch();
+  assert.equal(definition.globalData.role, 'guide');
+});
+
+test('user-facing pages do not expose record sharing or local-demo annotations', () => {
+  const pagesRoot = path.join(__dirname, '..', 'miniprogram', 'pages');
+  const files = [];
+  function collect(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) collect(fullPath);
+      else if (entry.name.endsWith('.wxml')) files.push(fullPath);
+    }
+  }
+  collect(pagesRoot);
+  const pageText = files.map(file => fs.readFileSync(file, 'utf8')).join('\n');
+  assert.doesNotMatch(pageText, /本机模拟|仅本机/);
+  const home = fs.readFileSync(path.join(pagesRoot, 'home', 'index.wxml'), 'utf8');
+  const me = fs.readFileSync(path.join(pagesRoot, 'me', 'index.wxml'), 'utf8');
+  assert.doesNotMatch(home, /role===['"]family|安心陪诊/);
+  assert.doesNotMatch(me, /长者|家属|演示身份/);
+  assert.match(me, /data-role="user"/);
+  assert.match(me, /data-role="guide"/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'miniprogram', 'app.json'), 'utf8'), /安程医伴/);
+  assert.doesNotMatch(fs.readFileSync(path.join(pagesRoot, 'record-detail', 'index.wxml'), 'utf8'), /share|分享/);
+  assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '..', 'miniprogram', 'app.json'), 'utf8'), /pages\/share\/index/);
+});
 
 test.describe('page loading', () => {
   let mode;
