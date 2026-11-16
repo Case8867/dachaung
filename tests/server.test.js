@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { existsSync, mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -47,6 +48,78 @@ test('phone verification fails closed without its HMAC secret', async () => {
   try {
     const token = await login(s, 'user-a');
     await assert.rejects(s.dispatch('POST', '/account/phone', { code: 'wx-phone-code' }, token), /手机号查询服务未配置/);
+  } finally { s.close(); }
+});
+
+function bindingService({ clock = () => Date.now() } = {}) {
+  const phoneCodes = { 'phone-a': '13800138001', 'phone-b': '13800138002' };
+  const s = factory.createService({ ...options, clock, env: { WECHAT_APP_ID: 'app-id', WECHAT_APP_SECRET: 'app-secret', PHONE_LOOKUP_SECRET: '0123456789abcdef0123456789abcdef' }, fetcher: async (url, request = {}) => {
+    if (url.includes('/cgi-bin/token')) return { ok: true, json: async () => ({ access_token: 'access-token', expires_in: 7200 }) };
+    if (url.includes('/wxa/business/getuserphonenumber')) {
+      const code = JSON.parse(request.body).code, purePhoneNumber = phoneCodes[code];
+      return { ok: true, json: async () => ({ errcode: 0, phone_info: { phoneNumber: '+86' + purePhoneNumber, purePhoneNumber, countryCode: '86' } }) };
+    }
+    if (url.includes('/wxa/getwxacodeunlimit')) {
+      const payload = JSON.parse(request.body);
+      assert.ok(payload.scene.length <= 32); assert.equal(payload.page, 'pages/family/index');
+      return { ok: true, headers: { get: () => 'image/png' }, arrayBuffer: async () => Uint8Array.from([137, 80, 78, 71]).buffer };
+    }
+    throw new Error('unexpected WeChat request');
+  } });
+  return s;
+}
+async function verifyPhone(s, token, code) { return s.dispatch('POST', '/account/phone', { code }, token); }
+
+test('binding requests require target approval and only authorize the requester direction', async () => {
+  const s = bindingService();
+  try {
+    const a = await login(s, 'user-a'), b = await login(s, 'user-b');
+    await verifyPhone(s, a, 'phone-a'); await verifyPhone(s, b, 'phone-b');
+    const found = await s.dispatch('POST', '/bindings/lookup-phone', { phone: '+8613800138002' }, a);
+    assert.equal(found.id, createHash('sha256').update('user-b').digest('hex')); assert.equal(found.name, '用户乙');
+    await assert.rejects(s.dispatch('POST', '/bindings/lookup-phone', { phone: '+8613800138999' }, a), /未找到已验证账号/);
+    const request = await s.dispatch('POST', '/bindings', { targetId: found.id }, a);
+    assert.equal(request.state, 'pending');
+    assert.equal((await s.dispatch('GET', '/bindings', {}, a)).outgoing.length, 1);
+    assert.equal((await s.dispatch('GET', '/bindings', {}, b)).incoming.length, 1);
+    await assert.rejects(s.dispatch('POST', '/bindings/' + request.id + '/accept', {}, a), /目标用户/);
+    assert.equal((await s.dispatch('POST', '/bindings/' + request.id + '/accept', {}, b)).state, 'active');
+    assert.equal((await s.dispatch('GET', '/bindings', {}, a)).outgoing[0].state, 'active');
+    assert.equal((await s.dispatch('GET', '/bindings', {}, b)).outgoing.length, 0);
+    await assert.rejects(s.dispatch('POST', '/bindings', { targetId: found.id }, a), /已存在/);
+    assert.equal((await s.dispatch('POST', '/bindings/' + request.id + '/revoke', {}, b)).state, 'revoked');
+    assert.equal((await s.dispatch('GET', '/bindings', {}, a)).outgoing[0].state, 'revoked');
+  } finally { s.close(); }
+});
+
+test('binding invitations generate a short QR token and can be redeemed only once before expiry', async () => {
+  let now = Date.now();
+  const s = bindingService({ clock: () => now });
+  try {
+    const a = await login(s, 'user-a'), b = await login(s, 'user-b');
+    const invite = await s.dispatch('POST', '/bindings/invites', {}, b);
+    assert.ok(invite.token.length <= 32); assert.equal(invite.qrBase64, Buffer.from([137, 80, 78, 71]).toString('base64'));
+    assert.equal((await s.dispatch('POST', '/bindings/invites/redeem', { token: invite.token }, a)).name, '用户乙');
+    await assert.rejects(s.dispatch('POST', '/bindings/invites/redeem', { token: invite.token }, a), /已使用|已过期/);
+    const expired = await s.dispatch('POST', '/bindings/invites', {}, b);
+    now += 16 * 60 * 1000;
+    await assert.rejects(s.dispatch('POST', '/bindings/invites/redeem', { token: expired.token }, a), /已使用|已过期/);
+  } finally { s.close(); }
+});
+
+test('binding lookup is rate limited and rejected requests may be submitted again', async () => {
+  const s = bindingService();
+  try {
+    const a = await login(s, 'user-a'), b = await login(s, 'user-b');
+    await verifyPhone(s, a, 'phone-a'); await verifyPhone(s, b, 'phone-b');
+    const targetId = createHash('sha256').update('user-b').digest('hex');
+    await assert.rejects(s.dispatch('POST', '/bindings', { targetId: createHash('sha256').update('user-a').digest('hex') }, a), /本人/);
+    for (let i = 0; i < 10; i++) await s.dispatch('POST', '/bindings/lookup-phone', { phone: '+8613800138002' }, a);
+    await assert.rejects(s.dispatch('POST', '/bindings/lookup-phone', { phone: '+8613800138002' }, a), /过于频繁/);
+    const rejected = await s.dispatch('POST', '/bindings', { targetId }, a);
+    assert.equal((await s.dispatch('POST', '/bindings/' + rejected.id + '/reject', {}, b)).state, 'rejected');
+    const retried = await s.dispatch('POST', '/bindings', { targetId }, a);
+    assert.equal((await s.dispatch('POST', '/bindings/' + retried.id + '/revoke', {}, a)).state, 'revoked');
   } finally { s.close(); }
 });
 

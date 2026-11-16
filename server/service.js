@@ -4,11 +4,11 @@ const { providers, check, ServiceError } = require('./providers');
 const time = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
 const sameCity = (a, b) => String(a || '').replace(/市$/, '') === String(b || '').replace(/市$/, '');
 const safeText = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
-function createService({ dbPath = ':memory:', directory = {}, env = process.env, fetcher = fetch, exchangeCode } = {}) {
+function createService({ dbPath = ':memory:', directory = {}, env = process.env, fetcher = fetch, exchangeCode, clock = Date.now } = {}) {
   const db = openDatabase(dbPath), upstream = providers(env, fetcher), recent = new Map(), hospitalCache = new Map();
   const hospitals = directory.hospitals || [], doctors = directory.doctors || [], guides = directory.guides || [];
   function userFor(token) {
-    const session = db.prepare('SELECT user_json FROM sessions WHERE token=? AND expires>?').get(token || '', Date.now());
+    const session = db.prepare('SELECT user_json FROM sessions WHERE token=? AND expires>?').get(token || '', clock());
     check(session, '请先登录或重新登录', 401); const user = normalizeUser(JSON.parse(session.user_json));
     db.prepare('INSERT INTO users(id,name,role) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,role=excluded.role').run(user.id, user.name || '本人', user.role);
     if (user.role === 'guide') check(guides.some(g => g.id === user.guideId && g.reviewStatus === 'approved'), '陪诊师身份未通过审核', 403);
@@ -38,8 +38,8 @@ function createService({ dbPath = ':memory:', directory = {}, env = process.env,
       delete user.openid;
       db.prepare('INSERT INTO users(id,name,role) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,role=excluded.role').run(user.id, user.name || '本人', user.role);
       const sessionToken = randomBytes(32).toString('hex');
-      db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now());
-      db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(sessionToken, JSON.stringify(user), Date.now() + 2 * 3600000);
+      db.prepare('DELETE FROM sessions WHERE expires<=?').run(clock());
+      db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(sessionToken, JSON.stringify(user), clock() + 2 * 3600000);
       return { token: sessionToken, role: user.role };
     }
     const user = userFor(token); rate(user, 'requests', 180);
@@ -52,6 +52,81 @@ function createService({ dbPath = ':memory:', directory = {}, env = process.env,
       try { db.prepare('UPDATE users SET phone_hash=? WHERE id=?').run(phoneHash, user.id); }
       catch (error) { if (/UNIQUE/.test(error.message)) throw new ServiceError(409, '该手机号已绑定其他账号'); throw error; }
       return { verified: true, maskedPhone: '+' + verified.countryCode + ' **** ****' + verified.purePhoneNumber.slice(-2) };
+    }
+    if (path.startsWith('/bindings')) check(user.role === 'user', '仅用户账号可管理绑定', 403);
+    const bindingSecret = () => { check(env.PHONE_LOOKUP_SECRET && env.PHONE_LOOKUP_SECRET.length >= 32, '绑定服务未配置', 503); return env.PHONE_LOOKUP_SECRET; };
+    const phoneDigest = phone => createHmac('sha256', bindingSecret()).update(phone).digest('hex');
+    const inviteDigest = tokenValue => createHmac('sha256', bindingSecret()).update('binding-invite:' + tokenValue).digest('hex');
+    const normalizePhone = value => {
+      check(safeText(value, 32), '请输入手机号');
+      const input = value.trim(), digits = input.replace(/\D/g, '');
+      const phone = input.startsWith('+') ? '+' + digits : digits.length === 11 ? '+86' + digits : '';
+      check(/^\+[1-9]\d{7,14}$/.test(phone), '请输入带国家区号的有效手机号');
+      return phone;
+    };
+    const bindingSummary = (row, currentId) => {
+      const outgoing = row.requester_id === currentId, otherId = outgoing ? row.target_id : row.requester_id;
+      const other = db.prepare('SELECT name FROM users WHERE id=?').get(otherId);
+      return { id: row.id, direction: outgoing ? 'outgoing' : 'incoming', userId: otherId, name: other ? other.name : '用户', state: row.state, createdAt: row.created_at, updatedAt: row.updated_at };
+    };
+    if (method === 'POST' && path === '/bindings/lookup-phone') {
+      rate(user, 'binding-lookup', 10);
+      const phoneHash = phoneDigest(normalizePhone(body.phone));
+      const target = db.prepare("SELECT id,name FROM users WHERE phone_hash=? AND role='user'").get(phoneHash);
+      check(target, '未找到已验证账号', 404); check(target.id !== user.id, '不能绑定本人账号', 422);
+      return target;
+    }
+    if (method === 'GET' && path === '/bindings') {
+      const rows = db.prepare('SELECT * FROM bindings WHERE requester_id=? OR target_id=? ORDER BY created_at DESC').all(user.id, user.id);
+      return { incoming: rows.filter(row => row.target_id === user.id).map(row => bindingSummary(row, user.id)), outgoing: rows.filter(row => row.requester_id === user.id).map(row => bindingSummary(row, user.id)) };
+    }
+    if (method === 'POST' && path === '/bindings') {
+      rate(user, 'binding-create', 10);
+      check(safeText(body.targetId, 128), '绑定对象无效'); check(body.targetId !== user.id, '不能绑定本人账号');
+      const target = db.prepare("SELECT id FROM users WHERE id=? AND role='user'").get(body.targetId);
+      check(target, '绑定对象不存在', 404);
+      const duplicate = db.prepare("SELECT id FROM bindings WHERE requester_id=? AND target_id=? AND state IN ('pending','active')").get(user.id, target.id);
+      check(!duplicate, '绑定关系已存在或正在确认', 409);
+      const stamp = time(), request = { id: randomUUID(), state: 'pending', requester_id: user.id, target_id: target.id, created_at: stamp, updated_at: stamp };
+      db.prepare('INSERT INTO bindings VALUES(?,?,?,?,?,?)').run(request.id, request.requester_id, request.target_id, request.state, request.created_at, request.updated_at);
+      return bindingSummary(request, user.id);
+    }
+    if (method === 'POST' && path === '/bindings/invites') {
+      rate(user, 'binding-invite', 5);
+      const tokenValue = randomBytes(16).toString('base64url'), expires = clock() + 15 * 60 * 1000;
+      const qr = await upstream.generateMiniProgramCode(tokenValue);
+      db.prepare('INSERT INTO binding_invites VALUES(?,?,?,NULL)').run(inviteDigest(tokenValue), user.id, expires);
+      return { token: tokenValue, qrBase64: qr.toString('base64'), expiresAt: new Date(expires).toISOString() };
+    }
+    if (method === 'POST' && path === '/bindings/invites/redeem') {
+      rate(user, 'binding-redeem', 20);
+      check(safeText(body.token, 32), '邀请码无效'); const digest = inviteDigest(body.token.trim());
+      const invite = db.prepare('SELECT * FROM binding_invites WHERE token_hash=?').get(digest);
+      check(invite && invite.owner_id !== user.id && !invite.used_at && invite.expires > clock(), '邀请码已使用或已过期', 410);
+      const consumed = db.prepare('UPDATE binding_invites SET used_at=? WHERE token_hash=? AND used_at IS NULL AND expires>?').run(clock(), digest, clock());
+      check(consumed.changes === 1, '邀请码已使用或已过期', 410);
+      const owner = db.prepare("SELECT id,name FROM users WHERE id=? AND role='user'").get(invite.owner_id);
+      check(owner, '邀请码对应账号不存在', 404); return owner;
+    }
+    const bindingAction = path.match(/^\/bindings\/([^/]+)\/(accept|reject|revoke)$/);
+    if (method === 'POST' && bindingAction) {
+      const binding = db.prepare('SELECT * FROM bindings WHERE id=?').get(decodeURIComponent(bindingAction[1]));
+      check(binding, '绑定请求不存在', 404);
+      const action = bindingAction[2], stamp = time(); let next;
+      if (action === 'accept' || action === 'reject') {
+        check(binding.target_id === user.id, '只有目标用户可以处理绑定请求', 403);
+        check(binding.state === 'pending', '绑定请求已处理', 409);
+        next = action === 'accept' ? 'active' : 'rejected';
+        const result = db.prepare("UPDATE bindings SET state=?,updated_at=? WHERE id=? AND target_id=? AND state='pending'").run(next, stamp, binding.id, user.id);
+        check(result.changes === 1, '绑定请求已处理', 409);
+      } else {
+        check(binding.requester_id === user.id || binding.target_id === user.id, '无权撤销此绑定', 403);
+        check(binding.state === 'active' || binding.state === 'pending' && binding.requester_id === user.id, '当前绑定不可撤销', 409);
+        next = 'revoked';
+        const result = db.prepare("UPDATE bindings SET state='revoked',updated_at=? WHERE id=? AND state IN ('active','pending')").run(stamp, binding.id);
+        check(result.changes === 1, '绑定已撤销', 409);
+      }
+      return bindingSummary({ ...binding, state: next, updated_at: stamp }, user.id);
     }
     if (method === 'GET' && path === '/patients') return patients(user);
     if (method === 'GET' && path === '/location/reverse') { rate(user, 'map', 30); return upstream.reverse(q); }
