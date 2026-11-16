@@ -3,7 +3,7 @@ const ui = require('../../utils/ui');
 const location = require('../../utils/location');
 const choices = xs => xs.map(x => ({ ...x, label: x.name }));
 Page({
-  data: { step: 1, demo: ui.demo, busy: false, loading: true, error: '', patients: [], hospitals: [], departments: [], doctors: [], guides: [], role: 'elder', cityLabel: '', date: '', time: '09:00',
+  data: { step: 1, demo: ui.demo, busy: false, loading: true, error: '', patients: [], hospitals: [], departments: [], doctors: [], guides: [], role: 'user', cityLabel: '', date: '', time: '09:00',
     budgets: [{ id: '100', label: '100–200 元', min: 100, max: 200 }, { id: '200', label: '200–300 元', min: 200, max: 300 }, { id: '300', label: '300–500 元', min: 300, max: 500 }, { id: '500', label: '500–800 元', min: 500, max: 800 }],
     needs: ['无需额外协助', '需要轮椅协助', '步行较慢，请慢行', '听力不便，请耐心沟通', '需要家属同步进展'].map((label, i) => ({ id: String(i), label })),
     budgetId: '', needId: '', selected: { register: true, waiting: false, guidance: false }, serviceItemsText: '陪同挂号',
@@ -14,9 +14,8 @@ Page({
     try {
       const [patients, hospitals, guides] = await Promise.all([store.listPatients(), store.listHospitals(area), store.listGuides(area)]);
       if (this.refreshGeneration !== generation || area.city !== location.get().city) return;
-      const allowedPatients = this.data.role === 'family' ? patients.filter(p => p.id !== 'self') : patients.filter(p => p.id === 'self');
-      this.setData({ patients: choices(allowedPatients), hospitals: choices(hospitals), guides: [{ id: '', label: '平台匹配 · 由陪诊师接单' }, ...choices(guides)], loading: false, notice: (hospitals.find(h => h.notice) || {}).notice || '' });
-      if (allowedPatients.length === 1) this.patient({ detail: { item: allowedPatients[0] } });
+      this.setData({ patients: choices(patients), hospitals: choices(hospitals), guides: [{ id: '', label: '平台匹配 · 由陪诊师接单' }, ...choices(guides)], loading: false, notice: (hospitals.find(h => h.notice) || {}).notice || '' });
+      if (patients.length === 1) this.patient({ detail: { item: patients[0] } });
       const initial = this.initial || {};
       const guide = guides.find(g => g.id === initial.guideId); if (guide) this.guide({ detail: { item: guide } });
       const hospital = hospitals.find(h => h.id === initial.hospitalId); if (hospital) await this.hospital({ detail: { item: hospital } });
@@ -50,7 +49,7 @@ Page({
   pickDate(e) { this.setData({ date: e.detail.value, 'order.visitAt': e.detail.value + ' ' + this.data.time }); },
   pickTime(e) { this.setData({ time: e.detail.value, 'order.visitAt': this.data.date ? this.data.date + ' ' + e.detail.value : '' }); },
   toggle(e) { const key = e.currentTarget.dataset.key; const selected = { ...this.data.selected, [key]: !this.data.selected[key] }; const labels = { register: '陪同挂号', waiting: '候诊陪同', guidance: '检查引导' }; const serviceItems = Object.keys(selected).filter(k => selected[k]).map(k => labels[k]); this.setData({ selected, 'order.serviceItems': serviceItems, serviceItemsText: serviceItems.join('、') }); },
-  next() { const { step, order } = this.data; if (step === 1 && !order.patientId) return ui.notify(new Error('请选择服务对象；暂无对象时先完善本人或家庭资料')); if (step === 2 && (!order.hospitalId || !order.department || !order.visitAt || this.data.doctorLoading)) return ui.notify(new Error('请选择医院、科室和日期')); if (step === 3 && !order.serviceItems.length) return ui.notify(new Error('请至少选择一项服务')); this.setData({ step: Math.min(step + 1, 4) }); },
+  next() { const { step, order } = this.data; if (step === 1 && !order.patientId) return ui.notify(new Error('请选择服务对象；可在用户绑定中添加家人')); if (step === 2 && (!order.hospitalId || !order.department || !order.visitAt || this.data.doctorLoading)) return ui.notify(new Error('请选择医院、科室和日期')); if (step === 3 && !order.serviceItems.length) return ui.notify(new Error('请至少选择一项服务')); this.setData({ step: Math.min(step + 1, 4) }); },
   previous() { this.setData({ step: Math.max(this.data.step - 1, 1) }); },
   changeCity() { this.returningFromCity = true; ui.open('/pages/location/index'); },
   onShow() { if (this.returningFromCity) { this.returningFromCity = false; this.setData({ 'order.hospitalId': '', 'order.hospital': '', 'order.department': '', 'order.doctorId': '', 'order.doctorName': '', 'order.guideId': '', 'order.guideName': '', departments: [], doctors: [] }); this.refresh(); } },

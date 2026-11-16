@@ -78,11 +78,11 @@
 - 修改：`miniprogram/utils/store.js`，移除 `family`/`elder` 专属预约分支，保持订单创建者归属。
 - 测试：`tests/server.test.js`、`tests/store.test.js`。
 
-- [ ] **步骤 1：写失败测试。** A 可为 B 创建订单；B 不能为 A 创建订单，除非 B 另发并获确认的反向请求；无关用户不能使用 B 的 ID；客户端伪造 `patientName` 不生效；订单 owner 仍是 A。
-- [ ] **步骤 2：运行测试确认失败。** 执行 `node --test tests/server.test.js tests/store.test.js`，预期新权限断言失败。
-- [ ] **步骤 3：实现服务端患者授权。** `patients(user)` 返回 `self` 和 requester 指向当前 target 的 active 绑定；`POST /orders` 重新从 users 表取得患者名，只接受本人或有效出向绑定对象。绝不根据客户端角色或姓名推断授权。
-- [ ] **步骤 4：统一预约表单。** 使用服务端患者列表；只有一个服务对象时默认选中；无绑定对象时仍可预约本人；移除按 `family` 角色过滤患者的逻辑。
-- [ ] **步骤 5：运行回归测试。** 执行 `node --test tests/server.test.js tests/store.test.js tests/upgrade.test.js`，预期普通用户、陪诊师和现有订单流程均通过。
+- [x] **步骤 1：写失败测试。** A 可为 B 创建订单；B 不能为 A 创建订单，除非 B 另发并获确认的反向请求；无关用户不能使用 B 的 ID；客户端伪造 `patientName` 不生效；订单 owner 仍是 A。
+- [x] **步骤 2：运行测试确认失败。** 执行 `node --test tests/server.test.js tests/store.test.js`，预期新权限断言失败。
+- [x] **步骤 3：实现服务端患者授权。** `patients(user)` 返回 `self` 和 requester 指向当前 target 的 active 绑定；`POST /orders` 重新从 users 表取得患者名，只接受本人或有效出向绑定对象。绝不根据客户端角色或姓名推断授权。
+- [x] **步骤 4：统一预约表单。** 使用服务端患者列表；只有一个服务对象时默认选中；无绑定对象时仍可预约本人；移除按 `family` 角色过滤患者的逻辑。
+- [x] **步骤 5：运行回归测试。** 执行 `node --test tests/server.test.js tests/store.test.js tests/upgrade.test.js`，预期普通用户、陪诊师和现有订单流程均通过。
 
 ### 任务 5：统一身份界面、病例私有边界与新名称
 

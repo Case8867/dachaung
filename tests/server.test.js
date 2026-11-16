@@ -123,6 +123,27 @@ test('binding lookup is rate limited and rejected requests may be submitted agai
   } finally { s.close(); }
 });
 
+test('only confirmed outgoing bindings authorize proxy bookings and patient names come from accounts', async () => {
+  const s = bindingService();
+  try {
+    const a = await login(s, 'user-a'), b = await login(s, 'user-b'), outsider = await login(s, 'unrelated-user');
+    const aId = createHash('sha256').update('user-a').digest('hex'), bId = createHash('sha256').update('user-b').digest('hex');
+    const request = await s.dispatch('POST', '/bindings', { targetId: bId }, a);
+    await s.dispatch('POST', '/bindings/' + request.id + '/accept', {}, b);
+    const aPatients = await s.dispatch('GET', '/patients', {}, a), bPatients = await s.dispatch('GET', '/patients', {}, b);
+    assert.deepEqual(aPatients.map(x => x.id), ['self', bId]);
+    assert.deepEqual(bPatients.map(x => x.id), ['self']);
+    const orderForB = await s.dispatch('POST', '/orders', { ...order, patientId: bId, patientName: '伪造姓名' }, a);
+    assert.equal(orderForB.ownerId, aId); assert.equal(orderForB.patientName, '用户乙');
+    await assert.rejects(s.dispatch('POST', '/orders', { ...order, patientId: aId }, b), /服务对象/);
+    await assert.rejects(s.dispatch('POST', '/orders', { ...order, patientId: bId }, outsider), /服务对象/);
+    const reverse = await s.dispatch('POST', '/bindings', { targetId: aId }, b);
+    await s.dispatch('POST', '/bindings/' + reverse.id + '/accept', {}, a);
+    const orderForA = await s.dispatch('POST', '/orders', { ...order, patientId: aId }, b);
+    assert.equal(orderForA.ownerId, bId); assert.equal(orderForA.patientName, '用户甲');
+  } finally { s.close(); }
+});
+
 test('two authenticated participants exchange persistent messages; outsiders and other guides cannot read or accept', async () => {
   assert.equal(typeof factory.createService, 'function');
   const folder = mkdtempSync(join(tmpdir(), 'companion-test-')); const dbPath = join(folder, 'service.sqlite');

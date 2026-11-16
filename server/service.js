@@ -23,7 +23,11 @@ function createService({ dbPath = ':memory:', directory = {}, env = process.env,
   function publicOrder(order) { const { id, hospitalId, hospital, department, city, visitAt, serviceItems, budgetMin, budgetMax, status } = order; return { id, hospitalId, hospital, department, city, visitAt, serviceItems, budgetMin, budgetMax, status, events: [] }; }
   function saveOrder(order) { db.prepare('UPDATE orders SET guide_id=?,status=?,body=? WHERE id=?').run(order.guideId || '', order.status, JSON.stringify(order), order.id); return order; }
   function ownOrders(user) { return db.prepare(user.role === 'guide' ? 'SELECT body FROM orders WHERE guide_id=? ORDER BY rowid DESC' : 'SELECT body FROM orders WHERE owner=? ORDER BY rowid DESC').all(user.role === 'guide' ? user.guideId : user.id).map(r => JSON.parse(r.body)); }
-  function patients(user) { return [{ id: 'self', name: user.name || '本人' }, ...(user.patients || []).filter(p => p.status === 'confirmed')]; }
+  function patients(user) {
+    check(user.role === 'user', '仅用户账号可选择服务对象', 403);
+    const targets = db.prepare("SELECT u.id,u.name FROM bindings b JOIN users u ON u.id=b.target_id WHERE b.requester_id=? AND b.state='active' AND u.role='user' ORDER BY b.created_at,b.id").all(user.id);
+    return [{ id: 'self', name: user.name || '本人' }, ...targets];
+  }
   const publicGuide = g => { const { id, name, city, area, experience, hospitalIds, services, reviewStatus } = g; return { id, name, city, area, experience, hospitalIds, services, reviewStatus }; };
   async function dispatch(method, rawUrl, body = {}, token = '') {
     check(body && typeof body === 'object' && !Array.isArray(body), '请求参数无效');
@@ -160,7 +164,7 @@ function createService({ dbPath = ':memory:', directory = {}, env = process.env,
     if (method === 'GET' && path === '/orders/available') { approved(user); return db.prepare("SELECT body FROM orders WHERE status='pending'").all().map(r => JSON.parse(r.body)).filter(o => available(o, user)).map(o => participant(o, user) ? o : publicOrder(o)); }
     if (method === 'POST' && path === '/orders') {
       check(user.role !== 'guide', '请使用用户端预约', 403); rate(user, 'orders', 10);
-      const patient = patients(user).find(p => p.id === body.patientId); check(patient && (user.role !== 'family' || patient.id !== 'self'), '服务对象未授权', 403);
+      const patient = patients(user).find(p => p.id === body.patientId); check(patient, '服务对象未授权', 403);
       const hospital = hospitals.find(h => h.id === body.hospitalId) || hospitalCache.get(body.hospitalId); check(hospital, '请选择有效医院');
       check((hospital.departments || []).includes(body.department), '科室不属于当前医院');
       const doctor = body.doctorId ? doctors.find(d => d.id === body.doctorId && d.hospitalId === hospital.id && d.department === body.department) : null; check(!body.doctorId || doctor, '医生不属于当前医院或科室');

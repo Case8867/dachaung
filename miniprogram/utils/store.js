@@ -144,7 +144,7 @@ module.exports = {
   getGuideProfile: () => config.mode === 'api' ? api.getGuideProfile() : Promise.resolve({ name: '周师傅', area: '东城区、朝阳区', experience: '3 年陪诊服务经验', reviewStatus: 'approved' }),
   getIncome: () => config.mode === 'api' ? api.getIncome() : Promise.resolve({ total: 2480, pending: 420, settled: 2060, items: [] }),
   getGuideReviews: () => config.mode === 'api' ? api.getGuideReviews() : Promise.resolve({ rating: 4.9, count: 126, items: [] }),
-  listPatients: () => config.mode === 'api' ? api.listPatients() : Promise.resolve([{ id: 'self', name: '本人（演示用户）' }, ...localData().family.filter(x => x.status === 'confirmed')]),
+  listPatients: () => config.mode === 'api' ? api.listPatients() : Promise.resolve([{ id: 'self', name: '本人' }]),
   listHospitals: (location) => config.mode === 'api' ? api.listHospitals(location) : Promise.resolve(directory.hospitals.filter(h => directory.sameCity(h.city, location.city))),
   searchDirectory: (query) => {
     const q = String(query || '').trim().toLocaleLowerCase();
