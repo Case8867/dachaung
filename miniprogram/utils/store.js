@@ -26,6 +26,7 @@ function list(key, remote) { return config.mode === 'api' ? remote() : Promise.r
 function now() { return new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' '); }
 function id() { return 'demo-' + Date.now() + '-' + Math.floor(Math.random() * 1000); }
 function role() { return wx.getStorageSync('demoRole') === 'guide' ? 'guide' : 'user'; }
+function requireDemoUserDataAccess() { if (config.mode === 'demo' && role() === 'guide') throw new Error('仅用户可操作个人资料'); }
 function visible(order) { return role() !== 'guide' || order.guideId === 'guide-demo' || (!order.guideId && order.status === 'pending'); }
 
 async function createOrder(order) {
@@ -75,12 +76,14 @@ async function addServiceEvent(orderId, title) {
 
 async function createReminder(reminder) {
   if (config.mode === 'api') return api.createReminder(reminder);
+  requireDemoUserDataAccess();
   const data = localData(), created = { ...reminder, id: id(), done: false };
   data.reminders.unshift(created); save(data); return created;
 }
 
 async function toggleReminder(reminderId) {
   if (config.mode === 'api') return api.request('/reminders/' + encodeURIComponent(reminderId) + '/complete', 'POST');
+  requireDemoUserDataAccess();
   const data = localData(), reminder = data.reminders.find(x => x.id === reminderId);
   if (reminder) { reminder.done = !reminder.done; save(data); }
   return reminder;
@@ -88,12 +91,14 @@ async function toggleReminder(reminderId) {
 
 async function addRecord(record) {
   if (config.mode === 'api') return api.createRecord(record);
+  requireDemoUserDataAccess();
   const data = localData(), created = { ...record, id: id(), demo: true };
   data.records.unshift(created); save(data); return created;
 }
 
 async function review(orderId, body) {
   if (config.mode === 'api') return api.submitReview(orderId, body);
+  requireDemoUserDataAccess();
   const data = localData(), order = data.orders.find(x => x.id === orderId);
   if (!order || order.status !== 'completed' || order.review) throw new Error('当前订单不能评价');
   order.review = body; save(data); return order;

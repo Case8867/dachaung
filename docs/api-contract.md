@@ -10,16 +10,16 @@
 |---|---|---|
 | `GET /orders` | 我的订单、首页 | 数组 `Order[]`，按就诊时间排序 |
 | `GET /orders/available` | 导医订单广场 | 仅待接单且脱敏的 `Order[]` |
-| `POST /orders` | 发布陪诊单 | `patientId?`, `patientName`, `hospital`, `department`, `visitAt`, `serviceItems[]`, `notes`, `budgetMin`, `budgetMax`；返回 `Order` |
+| `POST /orders` | 发布陪诊单 | 必填 `patientId`, `hospitalId`, `department`, `visitAt`, `serviceItems[]`, `budgetMin`, `budgetMax`；可选 `doctorId`, `guideId`, `notes`；服务端从可信目录生成姓名与医院信息并返回 `Order` |
 | `GET /orders/{id}` | 订单详情与时间线 | `Order`，仅有权用户可读 |
 | `PATCH /orders/{id}` | 调整订单，预留 | 可编辑字段由状态和角色决定 |
 | `POST /orders/{id}/accept` | 导医接单 | 返回更新后的 `Order` |
 | `POST /orders/{id}/cancel` | 取消订单 | `{reason}`；返回更新后的 `Order` |
 | `POST /orders/{id}/events` | 履约节点 | `{title}`；返回更新后的 `Order` |
 | `POST /orders/{id}/review` | 用户评价 | `{rating: 3..5, content}`；返回更新后的 `Order` |
-| `GET /records` | 病历列表 | 有权查看的 `MedicalRecord[]` |
-| `GET /records/{id}` | 病历详情 | `MedicalRecord`，预览链接短时有效 |
-| `POST /records/upload` | 病历图片上传 | `multipart/form-data`，图片字段 `file`，文本字段 `title`，不超过 10 MB；返回 `MedicalRecord`。当前仅本人上传入口开放 |
+| `GET /records` | 病历列表 | 当前参考服务返回 owner-scoped 空数组；病历存储未配置 |
+| `GET /records/{id}` | 病历详情 | 当前未配置，返回 501；不提供病历详情或预览链接 |
+| `POST /records/upload` | 病历图片上传 | 当前未配置，返回 501；尚无可用上传存储服务 |
 | `POST /account/phone` | 验证并保存手机号查询哈希 | `{code}`，返回 `{verified,maskedPhone}`；服务端向微信验证号码，原始号码不返回 |
 | `POST /bindings/lookup-phone` | 按已验证手机号查找用户 | `{phone}`，只返回 `{id,name}` |
 | `GET /bindings` | 查看绑定请求与关系 | `{incoming,outgoing}` |

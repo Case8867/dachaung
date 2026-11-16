@@ -48,4 +48,17 @@ test('guide demo role cannot list or read user records and reminders', async () 
   assert.equal((await store.getRecord('record-1')).id, 'record-1');
 });
 
+test('guide demo role cannot write or update user-only records, reminders, or reviews', async () => {
+  role = 'guide';
+  await assert.rejects(store.createReminder({ title: 'guide-only', content: 'private', remindAt: '2026-12-01 08:00' }), /仅用户/);
+  await assert.rejects(store.toggleReminder('reminder-1'), /仅用户/);
+  await assert.rejects(store.addRecord({ title: 'guide-only' }), /仅用户/);
+  await assert.rejects(store.review('demo-2', { rating: 5, content: 'guide-only' }), /仅用户/);
+
+  role = 'user';
+  assert.deepEqual((await store.listReminders()).map(reminder => reminder.id), ['reminder-1']);
+  assert.deepEqual((await store.listRecords()).map(record => record.id), ['record-1']);
+  assert.equal((await store.getOrder('demo-2')).review, undefined);
+});
+
 });

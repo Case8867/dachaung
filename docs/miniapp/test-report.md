@@ -6,12 +6,12 @@
 
 | 检查 | 结果 |
 | --- | --- |
-| Node 行为与服务集成测试 | 41 项通过，0 失败，0 跳过 |
+| Node 行为与服务集成测试 | 42 项通过，0 失败，0 跳过 |
 | JavaScript / JSON 项目检查 | 37 个脚本通过；小程序 JSON 检查通过 |
 | WXML 结构检查 | 19 个文件通过 |
 | HTTP smoke | health 响应成功；未登录业务接口被拒绝；临时服务已关闭 |
 
-Node 输出 `ExperimentalWarning: SQLite is an experimental feature and might change at any time`。这是当前 Node 运行时警告；测试退出码为 0，不影响 41 项通过结果。
+Node 输出 `ExperimentalWarning: SQLite is an experimental feature and might change at any time`。这是当前 Node 运行时警告；测试退出码为 0，不影响 42 项通过结果。
 
 ## 复现命令与结果
 
@@ -24,7 +24,7 @@ python tools/check-project.py
 python tools/http-smoke.py
 ```
 
-Node 汇总为 `tests 41`、`pass 41`、`fail 0`、`skipped 0`；项目检查输出 `JS/JSON checks: PASS (37 scripts)`；模板检查输出 `WXML structure PASS: 19 files`；HTTP smoke 输出 health 成功和未认证请求拒绝。
+Node 汇总为 `tests 42`、`pass 42`、`fail 0`、`skipped 0`；项目检查输出 `JS/JSON checks: PASS (37 scripts)`；模板检查输出 `WXML structure PASS: 19 files`；HTTP smoke 输出 health 成功和未认证请求拒绝。
 
 旧品牌、用户界面的本机模拟/合成数据标注、病历 grants 客户端方法及旧 `/family/invitations` 接口扫描未发现产品代码残留。纯设计和计划文档仍包含描述旧约束或历史的文字。
 
@@ -43,6 +43,7 @@ Node 汇总为 `tests 41`、`pass 41`、`fail 0`、`skipped 0`；项目检查输
 - 绑定请求需目标方确认、邀请令牌一次性且有时效、查询限流；仅已确认的外向绑定可授权代预约。
 - 服务端拒绝越权患者预约；订单聊天持久化并隔离第三方访问。
 - 本地 demo 中陪诊师不能读取用户病历和提醒；服务端 grants 路径无路由，病历存储仍未配置。
+- 本地 demo 中陪诊师不能创建/更新用户提醒、病历或评价；切换回用户后这些数据没有 guide 写入项。
 - 既有预约、目录、定位、聊天、AI 未配置和地图故障回退等回归行为通过测试。
 
 ## 未验证与范围
