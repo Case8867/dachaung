@@ -32,4 +32,20 @@ test('demo service events follow arrival, start, then handoff', async () => {
   role = 'elder';
 });
 
+test('guide demo role cannot list or read user records and reminders', async () => {
+  role = 'user';
+  const records = await store.listRecords();
+  const reminders = await store.listReminders();
+  assert.ok(records.some(record => record.id === 'record-1'));
+  assert.ok(reminders.some(reminder => reminder.id === 'reminder-1'));
+
+  role = 'guide';
+  assert.deepEqual(await store.listRecords(), []);
+  assert.deepEqual(await store.listReminders(), []);
+  assert.equal(await store.getRecord('record-1'), undefined);
+
+  role = 'user';
+  assert.equal((await store.getRecord('record-1')).id, 'record-1');
+});
+
 });

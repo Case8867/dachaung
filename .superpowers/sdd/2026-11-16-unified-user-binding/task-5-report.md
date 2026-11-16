@@ -105,3 +105,28 @@ Results: JavaScript/JSON check passed for 37 scripts; WXML structure passed for 
 - No credentials, phone numbers, or changes to sample business records were introduced.
 - The WeChat public-platform name check has not been performed. “安程医伴” remains a candidate requiring manual verification before release.
 - WXML structural validation passed, but this task did not run the WeChat developer tool simulator or real-device verification.
+
+## FIX 1: Demo Privacy and Grants Route
+
+Review findings addressed:
+
+- In demo mode, guide role could read the shared local `demoData` records and reminders after switching from user. The shared dataset remains intact so order acceptance, service events, and chat continue to work; only guide record/reminder reads are denied.
+- The server no longer has a `/grants` placeholder path. `/records` still returns the owner-scoped empty list for `GET` and the existing unconfigured-service error for other record operations.
+
+RED command:
+
+```powershell
+node --test tests/store.test.js tests/server.test.js
+```
+
+Expected RED result: **2 failures, 17 passes**. `guide demo role cannot list or read user records and reminders` failed because `listRecords()` returned the user's `record-1`. `records remain unconfigured and grants paths have no server route` failed because `/grants/grant-1/revoke` returned `病历存储与授权服务尚未配置` rather than the standard unknown-route response. Node emitted its SQLite ExperimentalWarning.
+
+GREEN / required review command:
+
+```powershell
+node --test tests/store.test.js tests/server.test.js tests/ui.test.js tests/api.test.js
+```
+
+Result: **29 passed, 0 failed**. The new store test verifies user access to sample records/reminders, guide denial for record/reminder lists and record detail, and restored user detail access after switching back. The server test verifies `GET /records` remains `[]` and a grants path now returns `接口不存在`. Existing demo booking acceptance/service-event and server order-chat tests also passed. Node emitted its SQLite ExperimentalWarning.
+
+Files changed for FIX 1: `miniprogram/utils/store.js`, `server/service.js`, `tests/store.test.js`, `tests/server.test.js`, and this report.

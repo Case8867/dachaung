@@ -208,7 +208,7 @@ function createService({ dbPath = ':memory:', directory = {}, env = process.env,
       if (action === 'review' && method === 'POST') { check(order.ownerId === user.id && order.status === 'completed' && !order.review, '当前订单不能评价', 409); check([3,4,5].includes(body.rating) && typeof body.content === 'string' && body.content.length <= 500, '评价无效'); order.review = { rating: body.rating, content: body.content }; return saveOrder(order); }
     }
     if (method === 'GET' && path === '/records') return [];
-    if (path.startsWith('/records') || path.startsWith('/grants')) throw new ServiceError(501, '病历存储与授权服务尚未配置');
+    if (path.startsWith('/records')) throw new ServiceError(501, '病历存储服务尚未配置');
     if (path === '/reminders') {
       if (method === 'GET') return db.prepare("SELECT body FROM items WHERE owner=? AND kind='reminder' ORDER BY rowid DESC").all(user.id).map(r => JSON.parse(r.body));
       if (method === 'POST') { check(safeText(body.title, 40) && safeText(body.content, 300) && safeText(body.remindAt, 30), '提醒内容无效'); const reminder = { id: randomUUID(), title: body.title, content: body.content, remindAt: body.remindAt, done: false }; db.prepare('INSERT INTO items VALUES(?,?,?,?)').run(reminder.id, user.id, 'reminder', JSON.stringify(reminder)); return reminder; }

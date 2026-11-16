@@ -25,6 +25,15 @@ test('legacy elder and family accounts are exposed as one user role', async () =
   } finally { s.close(); }
 });
 
+test('records remain unconfigured and grants paths have no server route', async () => {
+  const s = factory.createService(options);
+  try {
+    const token = await login(s, 'user-a');
+    assert.deepEqual(await s.dispatch('GET', '/records', {}, token), []);
+    await assert.rejects(s.dispatch('POST', '/grants/grant-1/revoke', {}, token), /接口不存在/);
+  } finally { s.close(); }
+});
+
 test('phone verification exchanges the WeChat code and only returns a masked number', async () => {
   const calls = [];
   const s = factory.createService({ ...options, env: { WECHAT_APP_ID: 'app-id', WECHAT_APP_SECRET: 'app-secret', PHONE_LOOKUP_SECRET: '0123456789abcdef0123456789abcdef' }, fetcher: async (url, request) => {
