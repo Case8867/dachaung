@@ -1,1 +1,1 @@
-.score{font-size:54rpx;font-weight:700;margin:12rpx 0}
+.review-summary{padding:22px 0 38px}.rating-line{display:flex;align-items:center;gap:22px;margin:12px 0 14px}.score{font-size:36px;font-weight:500;color:#846047;line-height:1.4}.rating-label{display:flex;align-items:center;gap:5px;color:#8a692b;font-size:16px}.review-content{font-size:20px;line-height:1.75;margin:18px 0 10px}.review-item{padding:18px}

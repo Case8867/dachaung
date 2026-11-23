@@ -10,7 +10,7 @@ parser.add_argument('--compiler-dir', type=Path)
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 errors = []
-scripts = [p for folder in ['miniprogram', 'server', 'tests'] for p in (root / folder).rglob('*.js')]
+scripts = [p for folder in ['miniprogram', 'tests'] for p in (root / folder).rglob('*.js')]
 for file in scripts:
     result = subprocess.run(['node', '--check', str(file)], capture_output=True, text=True, encoding='utf-8', errors='replace')
     if result.returncode:

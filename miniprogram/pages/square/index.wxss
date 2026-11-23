@@ -1,1 +1,1 @@
-.order-title{font-size:34rpx;font-weight:700;margin:16rpx 0}
+.order-title{font-size:22px;font-weight:500;margin:14px 0 6px;line-height:1.6}.service-items{margin-top:6px}.square-bottom{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;border-top:1px solid #e5ecef;padding-top:16px;margin-top:18px}.square-time{font-size:26px;font-weight:500;color:#396d9a}.square-time .muted{font-weight:400;margin-left:12px}.square-bottom .small-button{background:#eef4f8;border-color:transparent;color:#396d9a}

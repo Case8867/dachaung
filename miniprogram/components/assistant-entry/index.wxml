@@ -1,0 +1,1 @@
+<button wx:if="{{ready}}" class="assistant-entry {{dragging?'dragging':''}}" style="left:{{x}}px;top:{{y}}px" bindtouchstart="start" catchtouchmove="move" bindtouchend="end" bindtouchcancel="end" bindtap="handleTap" aria-label="AI 对话，点击进入就医助手，可拖动到两侧"><image class="assistant-image" src="/assets/ui/assistant.png" mode="aspectFit"/><text class="assistant-label">AI 对话</text></button>

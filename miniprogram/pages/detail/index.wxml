@@ -1,20 +1,19 @@
-<view class="page">
-  <view wx:if="{{loading}}" class="empty">正在加载...</view>
-  <view wx:elif="{{error}}" class="empty">{{error}}<button class="btn secondary" bindtap="refresh">重试</button></view>
+<view class="page footer-space">
+  <view wx:if="{{loading}}" class="empty">正在加载订单…</view>
+  <view wx:elif="{{error}}" class="error-text">{{error}}<button class="btn secondary" bindtap="refresh">重新加载</button></view>
   <view wx:elif="{{!order}}" class="empty">订单不存在或无权查看</view>
   <block wx:else>
-    <view class="card">
-      <view class="row"><text class="small muted">订单 {{order.id}}</text><text class="tag">{{order.status==='pending'?'待接单':order.status==='accepted'?'已接单':order.status==='serving'?'服务中':order.status==='completed'?'已完成':'已取消'}}</text></view>
-      <view class="title">{{order.hospital}}</view><view class="muted">{{order.department}} · {{order.visitAt}}</view><view class="line"></view>
-      <view class="item">服务对象：{{order.patientName}}</view><view wx:if="{{order.doctorName}}" class="item">就诊医生：{{order.doctorName}}</view><view class="item">服务事项：{{order.serviceItemsText}}</view>
-      <view class="item">预算区间：¥{{order.budgetMin}}–{{order.budgetMax}}</view>
-      <view wx:if="{{order.notes}}" class="item">协助需求：{{order.notes}}</view><view wx:if="{{order.guideName}}" class="item">陪诊师：{{order.guideName}}</view>
-    </view>
-    <view class="card"><view class="card-title">服务时间线</view><view wx:for="{{order.events}}" wx:key="index" class="event"><view>{{item.title}}</view><view class="muted">{{item.at}} · {{item.by}}</view></view></view>
-    <button wx:if="{{order.canAccept}}" class="btn" disabled="{{busy}}" bindtap="accept">确认接单</button>
-    <button wx:if="{{order.guideId}}" class="btn secondary" bindtap="chat">{{role==='guide'?'联系预约用户':'和陪诊师聊天'}}</button>
-    <button wx:if="{{order.canService}}" class="btn" bindtap="go" data-url="/pages/service/index">服务打卡</button>
-    <button wx:if="{{order.canCancel}}" class="btn danger" disabled="{{busy}}" bindtap="cancel">取消订单</button>
-    <button wx:if="{{order.canReview}}" class="btn" bindtap="go" data-url="/pages/review/index">评价陪诊师</button>
+    <view class="detail-status"><ui-icon name="{{order.status==='completed'?'circle-check':order.status==='cancelled'?'circle-alert':'calendar-days'}}" tone="green" size="{{24}}"/><text>{{order.status==='pending'?'等待陪诊师接单':order.status==='accepted'?'陪诊师已接单':order.status==='serving'?'陪诊服务进行中':order.status==='completed'?'本次陪诊已完成':'订单已取消'}}</text></view>
+    <view class="detail-visit"><view class="title">{{order.hospital}}</view><view class="muted">{{order.department}}</view><view class="detail-date"><text>{{order.fullDate}}</text><text class="time">{{order.timeText}}</text></view></view>
+    <view class="section"><view class="section-title">陪诊信息</view><view class="info-row"><text class="info-label">服务对象</text><text class="info-value">{{order.patientName}}</text></view><view wx:if="{{order.doctorName}}" class="info-row"><text class="info-label">就诊医生</text><text class="info-value">{{order.doctorName}}</text></view><view class="info-row"><text class="info-label">陪诊师</text><text class="info-value">{{order.guideName||'等待平台匹配'}}</text></view><view class="info-row"><text class="info-label">预算区间</text><text class="info-value">¥{{order.budgetMin}}–{{order.budgetMax}}</text></view><text class="field-label">服务事项</text><view>{{order.serviceItemsText}}</view><view wx:if="{{order.notes}}" class="muted">{{order.notes}}</view></view>
+    <view class="section timeline-section"><view class="section-title">服务进度</view><view wx:for="{{order.events}}" wx:key="index" class="event"><view class="event-dot"></view><view>{{item.title}}</view><view class="muted">{{item.at}} · {{item.by}}</view></view></view>
+    <view class="order-number muted small">订单编号 {{order.id}}</view>
+    <button wx:if="{{order.canCancel}}" class="cancel-order" disabled="{{busy}}" bindtap="cancel">取消订单</button>
+    <view wx:if="{{order.canAccept||order.guideId||order.canService||order.canReview}}" class="action-footer"><view class="actions">
+      <button wx:if="{{order.canAccept}}" class="btn" disabled="{{busy}}" bindtap="accept">确认接单</button>
+      <button wx:if="{{order.guideId}}" class="btn {{order.canService||order.canReview?'secondary':''}}" bindtap="chat"><ui-icon name="message-circle" tone="green" size="{{20}}"/><text>{{role==='guide'?'联系用户':'联系陪诊师'}}</text></button>
+      <button wx:if="{{order.canService}}" class="btn" bindtap="go" data-url="/pages/service/index">服务打卡</button>
+      <button wx:if="{{order.canReview}}" class="btn" bindtap="go" data-url="/pages/review/index">评价陪诊师</button>
+    </view></view>
   </block>
 </view>

@@ -18,17 +18,18 @@
 
 ## 连接服务
 
-本次新增可运行的 Node.js/SQLite 服务，支持微信登录、可信角色、预约、订单权限、持久化聊天，以及可配置的 AI 智能体和腾讯地图代理。配置步骤见 [server/README.md](server/README.md)，接口见 [docs/api-contract.md](docs/api-contract.md)。
+小程序连接独立后端工程 [../backend](../backend/README.md)。Node.js 24 + SQLite 服务支持微信登录、可信角色、预约、单向绑定、订单权限、持久化聊天，以及可配置的 AI 智能体和腾讯地图代理。技术说明、启动配置与接口契约分别见后端 [README](../backend/README.md) 和 [API 文档](../backend/docs/api-contract.md)。
 
 手机号验证需配置 `PHONE_LOOKUP_SECRET` 和微信服务端凭证。尚未提供真实 AI/地图账号，默认不会调用这些服务。连接前设置实际 HTTPS 地址、微信合法域名和定位隐私指引。上线前需完成安卓/iPhone、定位授权、真实微信登录、智能体及双设备聊天联调。当前没有部署或发布。
 
 ## 验证
 
 ```powershell
-node --test --test-isolation=none tests/api.test.js tests/store.test.js tests/upgrade.test.js tests/server.test.js tests/ui.test.js tests/bindings-ui.test.js
+node --test --test-isolation=none tests/api.test.js tests/store.test.js tests/upgrade.test.js tests/ui.test.js tests/bindings-ui.test.js
 python tools/check-project.py
 ./tools/check-wxml.ps1
-python tools/http-smoke.py
 ```
+
+后端集成测试与 HTTP 冒烟检查在 `D:\Project\innovate\backend` 执行 `npm test` 和 `npm run smoke`。
 
 `tools/check-project.py --compiler-dir <微信工具内的 wcc-exec 目录>` 可额外调用官方 WXML/WXSS 编译器。完整验证记录见 [docs/miniapp/test-report.md](docs/miniapp/test-report.md)。

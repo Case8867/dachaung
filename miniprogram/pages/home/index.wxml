@@ -1,11 +1,33 @@
-<view class="hero"><view class="hero-top"><view class="hero-copy"><view class="eyebrow">{{role==='guide'?'陪诊师工作台':'安程医伴'}}</view><view class="headline">{{role==='guide'?'今日服务安排':'就医安排，一目了然'}}</view><view class="sub">{{role==='guide'?'查看可接订单与服务进度':'预约陪诊、管理资料与提醒'}}</view></view><button class="location-button" bindtap="city" aria-label="选择服务城市"><view class="map-pin location-glyph"><view class="map-pin-core"></view></view><text class="location-city">{{cityLabel}}</text><text class="location-chevron">›</text></button></view></view>
-<view class="page">
-  <view class="section-head"><text>{{role==='guide'?'最近服务':'最近就诊'}}</text><text class="link" bindtap="go" data-url="/pages/orders/index">全部订单 ›</text></view>
-  <view wx:if="{{loading}}" class="empty">正在加载...</view>
-  <view wx:elif="{{error}}" class="empty">{{error}}<button class="btn secondary" bindtap="retry">重试</button></view>
-  <view wx:elif="{{orders.length}}" class="card"><view class="row"><text class="small muted">{{orders[0].visitAt}}</text><text class="tag">{{orders[0].status==='completed'?'已完成':orders[0].status==='pending'?'待接单':orders[0].status==='cancelled'?'已取消':'已接单'}}</text></view><view class="summary">{{orders[0].hospital}}</view><view class="muted">{{orders[0].department}} · {{orders[0].patientName}}</view><view class="line"></view><button class="btn" bindtap="go" data-url="/pages/detail/index?id={{orders[0].id}}">查看陪诊安排</button></view>
-  <view wx:else class="empty">暂无陪诊订单</view>
-  <view class="section-head">{{role==='guide'?'工作台':'常用服务'}}</view>
-  <view wx:if="{{role==='guide'}}" class="grid"><view class="shortcut" bindtap="go" data-url="/pages/square/index"><view class="quick"><text class="shortcut-icon">▦</text><text class="shortcut-text">订单广场</text></view></view><view class="shortcut" bindtap="go" data-url="/pages/guide-profile/index"><view class="quick"><text class="shortcut-icon">♙</text><text class="shortcut-text">简历与资质</text></view></view><view class="shortcut" bindtap="go" data-url="/pages/income/index"><view class="quick"><text class="shortcut-icon">¥</text><text class="shortcut-text">收入明细</text></view></view><view class="shortcut" bindtap="go" data-url="/pages/guide-reviews/index"><view class="quick"><text class="shortcut-icon">☆</text><text class="shortcut-text">服务评价</text></view></view></view>
-  <view wx:else class="grid"><view class="shortcut" bindtap="go" data-url="/pages/directory/index"><view class="quick"><view class="shortcut-location-icon"><view class="map-pin shortcut-pin"><view class="map-pin-core"></view></view></view><text class="shortcut-text">当地医院 / 医生</text></view></view><view class="shortcut" bindtap="go" data-url="/pages/directory/index?tab=guides"><view class="quick"><text class="shortcut-icon">陪</text><text class="shortcut-text">找陪诊师</text></view></view><view class="shortcut" bindtap="go" data-url="/pages/form/index"><view class="quick"><text class="shortcut-icon">＋</text><text class="shortcut-text">预约陪诊</text></view></view><view class="shortcut" bindtap="go" data-url="/pages/records/index"><view class="quick"><text class="shortcut-icon">▤</text><text class="shortcut-text">病历档案</text></view></view><view class="shortcut" bindtap="go" data-url="/pages/reminders/index"><view class="quick"><text class="shortcut-icon">◷</text><text class="shortcut-text">用药与复查提醒</text></view></view><view class="shortcut" bindtap="go" data-url="/pages/family/index"><view class="quick"><text class="shortcut-icon">♡</text><text class="shortcut-text">绑定管理</text></view></view></view>
+<view class="home-page">
+  <view class="home-city"><button class="city-button" bindtap="city"><ui-icon name="map-pin" tone="green" size="{{18}}"/><text>{{cityLabel}}</text><ui-icon name="chevron-down" tone="green" size="{{16}}"/></button></view>
+  <view class="booking-hero">
+    <view class="hero-copy"><view class="hero-title">{{role==='guide'?'今日服务安排':'陪诊预约'}}</view><view class="hero-sub">{{role==='guide'?'查看订单，安排陪诊服务':'挂号、候诊、检查有人陪'}}</view><button class="book-button" bindtap="go" data-url="/pages/form/index"><text>{{role==='guide'?'去接单':'预约陪诊'}}</text><ui-icon name="arrow-right" tone="green" size="{{24}}"/></button></view>
+    <image class="booking-art" src="/assets/ui/booking-calendar.png" mode="aspectFit"/>
+  </view>
+  <view wx:if="{{role==='guide'}}" class="home-services">
+    <button class="service-entry" bindtap="go" data-url="/pages/square/index"><image src="/assets/ui/service-guide.png" class="service-art"/><text>订单广场</text></button>
+    <button class="service-entry" bindtap="go" data-url="/pages/guide-profile/index"><image src="/assets/ui/service-hospital.png" class="service-art"/><text>简历资质</text></button>
+    <button class="service-entry" bindtap="go" data-url="/pages/income/index"><image src="/assets/ui/service-record.png" class="service-art"/><text>收入明细</text></button>
+    <button class="service-entry" bindtap="go" data-url="/pages/guide-reviews/index"><image src="/assets/ui/service-reminder.png" class="service-art"/><text>服务评价</text></button>
+  </view>
+  <view wx:else class="home-services">
+    <button class="service-entry" bindtap="go" data-url="/pages/directory/index?tab=guides"><image src="/assets/ui/service-guide.png" class="service-art"/><text>找陪诊师</text></button>
+    <button class="service-entry" bindtap="go" data-url="/pages/directory/index"><image src="/assets/ui/service-hospital.png" class="service-art"/><text>医院医生</text></button>
+    <button class="service-entry" bindtap="go" data-url="/pages/records/index"><image src="/assets/ui/service-record.png" class="service-art"/><text>病历档案</text></button>
+    <button class="service-entry" bindtap="go" data-url="/pages/reminders/index"><image src="/assets/ui/service-reminder.png" class="service-art"/><text>用药复查</text></button>
+  </view>
+  <view class="home-section">
+    <view class="section-head"><text>{{role==='guide'?'最近服务':'近期就诊'}}</text><text class="link muted" bindtap="go" data-url="/pages/orders/index">全部订单<ui-icon name="chevron-right" size="{{18}}"/></text></view>
+    <view wx:if="{{loading}}" class="home-state muted">正在加载就诊安排…</view>
+    <view wx:elif="{{error}}" class="error-text">{{error}}<button class="btn secondary" bindtap="retry">重新加载</button></view>
+    <view wx:elif="{{orders.length}}" class="card visit-card">
+      <view class="row"><text class="visit-date">{{orders[0].dateText}}</text><text class="tag {{orders[0].status==='pending'?'warn':orders[0].status==='cancelled'?'neutral':''}}">{{orders[0].status==='completed'?'已完成':orders[0].status==='pending'?'待接单':orders[0].status==='cancelled'?'已取消':orders[0].status==='serving'?'服务中':'已接单'}}</text></view>
+      <view class="visit-hospital">{{orders[0].hospital}}</view><view class="muted">{{orders[0].department}}<text class="meta-divider">|</text>{{orders[0].patientName}}</view>
+      <view class="visit-footer"><view class="visit-time"><text>{{orders[0].timeText}}</text><text class="muted">就诊</text></view><button class="small-button" bindtap="go" data-url="/pages/detail/index?id={{orders[0].id}}">查看安排<ui-icon name="arrow-right" tone="green" size="{{18}}"/></button></view>
+    </view>
+    <view wx:else class="card home-state"><view class="card-title">还没有陪诊安排</view><view class="muted">选好医院和时间，就可以预约。</view><button class="link" bindtap="go" data-url="/pages/form/index">预约陪诊<ui-icon name="arrow-right" tone="green" size="{{18}}"/></button></view>
+  </view>
+  <view class="assistant-band"><view class="assistant-band-head" bindtap="go" data-url="/pages/messages/index"><image class="band-bot" src="/assets/ui/assistant.png"/><view class="grow"><view class="assistant-name">AI 就医助手</view><view class="muted small">就诊准备和流程疑问，都可以问</view></view><text class="link">去聊聊<ui-icon name="chevron-right" tone="green" size="{{18}}"/></text></view><button class="question-entry" bindtap="ask"><text>第一次陪诊，需要准备什么？</text><ui-icon name="arrow-right" tone="green" size="{{22}}"/></button></view>
+  <view class="home-family" bindtap="go" data-url="/pages/family/index"><ui-icon name="users-round" tone="blue" size="{{22}}"/><text>绑定家人</text><text class="muted small">为家人安排陪诊</text><ui-icon name="chevron-right" size="{{18}}"/></view>
 </view>
+<assistant-entry bottom-inset="{{96}}"/>

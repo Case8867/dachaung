@@ -1,62 +1,22 @@
-# 改动验证记录 · 2026-11-16
+# 改动验证记录 · 2026-11-17
 
-## 结果
+## Python 后端迁移
 
-统一账号、手机号验证、单向绑定、代预约权限和病历隐私改动的仓库级检查已完成。Node、项目、WXML 结构与本地 HTTP 检查均通过。本轮没有运行微信官方开发者工具编译/完整构建、模拟器或真机，不能据此认定平台渲染或真实微信登录已验证。
+Python FastAPI 实现位于同级目录 `../../../backend`。原 Node 后端保留，迁移门禁及外部环境检查完成前仍不切换小程序 API 模式、不删除旧代码或数据。
 
-| 检查 | 结果 |
-| --- | --- |
-| Node 行为与服务集成测试 | 42 项通过，0 失败，0 跳过 |
-| JavaScript / JSON 项目检查 | 37 个脚本通过；小程序 JSON 检查通过 |
-| WXML 结构检查 | 19 个文件通过 |
-| HTTP smoke | health 响应成功；未登录业务接口被拒绝；临时服务已关闭 |
+## 验证结果
 
-Node 输出 `ExperimentalWarning: SQLite is an experimental feature and might change at any time`。这是当前 Node 运行时警告；测试退出码为 0，不影响 42 项通过结果。
+- Python：`.venv/Scripts/python.exe -m pytest tests -q`，75 项通过、1 项跳过、0 项失败。跳过的是需 `TEST_MYSQL_URL` 的 MySQL 迁移/并发集成测试。
+- Python HTTP：`npm run smoke` 和 `.venv/Scripts/python.exe tools/http-smoke.py` 均通过健康信封、请求头、未登录拒绝、非法 JSON 和请求大小检查。
+- Node 对照：`npm test`，15 项通过、0 项失败；Node 实验性 SQLite 提示不影响退出码。
+- 小程序：27 项 Node 测试通过，32 个 JavaScript/JSON 文件检查通过，19 个 WXML 结构检查通过。
+- Python Alembic：SQLite 测试将迁移应用至 head，并检查订单、提醒、聊天和病历相关 schema。
+- 本机仅安装 Python 3.14.4；项目目标为 Python 3.12，且 Docker CLI 未安装，因此未验证 Python 3.12 容器构建。
 
-## 复现命令与结果
+## 未验证边界
 
-在项目根目录运行以下命令，均退出码 `0`：
-
-```powershell
-node --test --test-isolation=none tests/api.test.js tests/store.test.js tests/upgrade.test.js tests/server.test.js tests/ui.test.js tests/bindings-ui.test.js
-python tools/check-project.py
-./tools/check-wxml.ps1
-python tools/http-smoke.py
-```
-
-Node 汇总为 `tests 42`、`pass 42`、`fail 0`、`skipped 0`；项目检查输出 `JS/JSON checks: PASS (37 scripts)`；模板检查输出 `WXML structure PASS: 19 files`；HTTP smoke 输出 health 成功和未认证请求拒绝。
-
-旧品牌、用户界面的本机模拟/合成数据标注、病历 grants 客户端方法及旧 `/family/invitations` 接口扫描未发现产品代码残留。纯设计和计划文档仍包含描述旧约束或历史的文字。
-
-## 当前实现边界
-
-- 普通账号角色统一为“用户”；服务端通过微信手机号凭证验证手机号，客户端只接收掩码号码，不接收手机号明文。
-- 绑定需目标方确认，授权方向为请求方到目标方；请求方可代目标方创建预约，不因此获得目标方病历或提醒访问权限。
-- 病历分享入口和客户端授权方法已删除；病历数据仍为本人范围，服务端病历存储服务未配置。
-- 默认运行模式为设备本地 `demo` 流程；真实跨账号请求需配置服务并使用 `api` 模式。手机号验证依赖 `PHONE_LOOKUP_SECRET` 和真实微信服务端凭证。
-- “安程医伴”为产品候选名称，公众平台注册状态未核验，发布前需人工核名；不能据此声称名称可注册或未被注册。
-
-## 已覆盖行为
-
-- 旧 `elder` / `family` 账号角色迁移为 `user`，`guide` 保持独立；客户端不暴露病历授权方法。
-- 手机号验证使用微信凭证交换流程，只返回掩码号码；缺少 HMAC secret 时拒绝验证。
-- 绑定请求需目标方确认、邀请令牌一次性且有时效、查询限流；仅已确认的外向绑定可授权代预约。
-- 服务端拒绝越权患者预约；订单聊天持久化并隔离第三方访问。
-- 本地 demo 中陪诊师不能读取用户病历和提醒；服务端 grants 路径无路由，病历存储仍未配置。
-- 本地 demo 中陪诊师不能创建/更新用户提醒、病历或评价；切换回用户后这些数据没有 guide 写入项。
-- 既有预约、目录、定位、聊天、AI 未配置和地图故障回退等回归行为通过测试。
-
-## 未验证与范围
-
-微信开发者工具官方 WXML/WXSS 编译、完整构建与模拟器、安卓、iPhone、窄屏实际渲染、大字体、键盘与安全区均未运行。没有配置或验证真实微信 AppID/Secret、微信登录、手机号凭证交换和隐私授权弹窗，也未接入真实地图、AI 上游或两台真机聊天。医院医生名录与陪诊师资质仍需运营者核验并配置。
-
-没有部署、上传、提交审核、发布、创建真实预约、真实结算或发送外部消息。病历私有存储、家庭邀请确认、资质审核后台、支付和订阅消息不属于本次实现范围。
-
-## 真机验收步骤
-
-1. 在官方开发者工具导入工程并编译，检查首页、订单、AI 助手和“我的”导航。
-2. 验证定位授权、拒绝后的手动城市选择，以及不同城市的目录更新。
-3. 连接服务并使用两个真实账号，验证手机号匹配、绑定需目标方确认和单向代预约权限。
-4. 验证绑定不开放病历/提醒访问，且病历功能保持本人范围。
-5. 在两台设备完成订单聊天、接单和履约；核对真实 AI 与地图服务行为。
-6. 在安卓/iPhone 检查键盘、安全区、长文字和放大字体。
+- 未运行 MySQL 集成用例：本机 Docker CLI 不存在，现有 MySQL 服务没有可用的测试库凭证；测试要求显式、隔离的 `test_ancheng_backend_*` schema。
+- 未运行 Docker Compose 配置解析、镜像构建、MySQL 8.4 启动或卷重启持久化验证。
+- 未使用微信开发者工具编译 WXML/WXSS，未做模拟器或安卓/iPhone 真机联调。
+- 未配置真实微信、地图、AI 凭证、医疗目录、HTTPS 域名或反向代理；小程序仍处于 demo 模式。
+- 未部署或发布，也未做真实预约、病历上传或支付结算。

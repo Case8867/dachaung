@@ -1,0 +1,1 @@
+<view class="tabbar"><button wx:for="{{tabs}}" wx:key="path" class="tab {{selected===index?'active':''}}" bindtap="switchTab" data-index="{{index}}" aria-label="{{item.label}}" aria-current="{{selected===index?'page':'false'}}"><image src="/assets/ui/{{item.icon}}-{{selected===index?'green':'muted'}}.png" class="tab-icon"/><text>{{item.label}}</text></button></view>

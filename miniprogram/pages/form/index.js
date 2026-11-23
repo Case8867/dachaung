@@ -24,6 +24,8 @@ Page({
     } catch (error) { if (this.refreshGeneration === generation) this.setData({ error: error.message, loading: false }); }
   },
   patient(e) { this.setData({ 'order.patientId': e.detail.item.id, 'order.patientName': e.detail.item.name }); },
+  selectPatient(e) { const item = this.data.patients.find(patient => patient.id === e.currentTarget.dataset.id); if (item) this.patient({ detail: { item } }); },
+  family() { this.returningFromFamily = true; ui.open('/pages/family/index'); },
   async hospital(e) {
     const h = e.detail.item;
     const keepGuide = this.data.order.guideId;
@@ -52,6 +54,6 @@ Page({
   next() { const { step, order } = this.data; if (step === 1 && !order.patientId) return ui.notify(new Error('请选择服务对象；可在用户绑定中添加家人')); if (step === 2 && (!order.hospitalId || !order.department || !order.visitAt || this.data.doctorLoading)) return ui.notify(new Error('请选择医院、科室和日期')); if (step === 3 && !order.serviceItems.length) return ui.notify(new Error('请至少选择一项服务')); this.setData({ step: Math.min(step + 1, 4) }); },
   previous() { this.setData({ step: Math.max(this.data.step - 1, 1) }); },
   changeCity() { this.returningFromCity = true; ui.open('/pages/location/index'); },
-  onShow() { if (this.returningFromCity) { this.returningFromCity = false; this.setData({ 'order.hospitalId': '', 'order.hospital': '', 'order.department': '', 'order.doctorId': '', 'order.doctorName': '', 'order.guideId': '', 'order.guideName': '', departments: [], doctors: [] }); this.refresh(); } },
+  onShow() { if (this.returningFromFamily) { this.returningFromFamily = false; this.refresh(); } if (this.returningFromCity) { this.returningFromCity = false; this.setData({ 'order.hospitalId': '', 'order.hospital': '', 'order.department': '', 'order.doctorId': '', 'order.doctorName': '', 'order.guideId': '', 'order.guideName': '', departments: [], doctors: [] }); this.refresh(); } },
   async submit() { if (this.data.busy) return; if (!this.data.budgetId) return ui.notify(new Error('请选择预算')); this.setData({ busy: true }); try { const order = await store.createOrder({ ...this.data.order, city: location.get().city }); wx.showToast({ title: '预约已提交' }); wx.redirectTo({ url: '/pages/detail/index?id=' + encodeURIComponent(order.id) }); } catch (error) { ui.notify(error); } finally { this.setData({ busy: false }); } },
 });

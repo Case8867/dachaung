@@ -23,13 +23,18 @@
   "lazyCodeLoading": "requiredComponents",
   "window": {
     "navigationBarTitleText": "安程医伴",
-    "navigationBarBackgroundColor": "#006b57",
-    "navigationBarTextStyle": "white",
-    "backgroundColor": "#eef3f0"
+    "navigationBarBackgroundColor": "#f2f7f7",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#fcfdfd"
+  },
+  "usingComponents": {
+    "ui-icon": "/components/ui-icon/index",
+    "assistant-entry": "/components/assistant-entry/index"
   },
   "tabBar": {
-    "color": "#52645f",
-    "selectedColor": "#006b57",
+    "custom": true,
+    "color": "#626f78",
+    "selectedColor": "#13745d",
     "backgroundColor": "#ffffff",
     "borderStyle": "black",
     "list": [
@@ -44,12 +49,6 @@
         "text": "订单",
         "iconPath": "assets/orders.png",
         "selectedIconPath": "assets/orders-active.png"
-      },
-      {
-        "pagePath": "pages/messages/index",
-        "text": "AI 助手",
-        "iconPath": "assets/messages.png",
-        "selectedIconPath": "assets/messages-active.png"
       },
       {
         "pagePath": "pages/me/index",

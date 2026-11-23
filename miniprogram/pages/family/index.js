@@ -9,7 +9,10 @@ function inviteToken(value) {
 }
 
 Page({
-  data: { incoming: [], outgoing: [], loading: true, busy: false, phone: '', foundTarget: null, verifiedPhone: '', invite: null, inviteImagePath: '', error: '' },
+  data: { incoming: [], outgoing: [], loading: true, busy: false, phone: '', foundTarget: null, verifiedPhone: '', invite: null, inviteImagePath: '', error: '', editing: false },
+  edit() { this.setData({ editing: true }); },
+  closeForm() { this.setData({ editing: false, inviteImagePath: '', foundTarget: null }); },
+  closeInvite() { this.setData({ inviteImagePath: '' }); },
   onLoad(options) { this.inviteOnShow = inviteToken(options.scene || options.token); },
   onShow() {
     this.refresh();

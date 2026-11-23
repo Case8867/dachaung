@@ -1,8 +1,9 @@
 const store = require('../../utils/store');
 const ui = require('../../utils/ui');
 Page({
-  data: { messages: [], order: null, draft: '', busy: false, loading: true, error: '', demo: ui.demo, scrollTarget: '', closed: false, quick: [] },
+  data: { messages: [], order: null, draft: '', busy: false, loading: true, error: '', demo: ui.demo, scrollTarget: '', closed: false, quick: [], keyboardHeight: 0 },
   onLoad(options) { this.id = options.id; },
+  keyboard(e) { this.setData({ keyboardHeight: e.detail.height || 0, scrollTarget: 'chat-bottom' }); },
   onShow() { const session = ui.demo ? ui.role() : wx.getStorageSync('sessionToken'); if (this.session !== session) { this.setData({ messages: [], order: null, draft: '', loading: true }); this.pendingId = ''; } this.session = session; this.active = true; this.epoch = (this.epoch || 0) + 1; this.setData({ quick: ui.role() === 'guide' ? ['您好，已收到您的预约', '我会提前在门诊大厅等您', '请携带医保卡和检查资料'] : ['您好，想确认一下陪诊安排', '请问在哪里见面？', '我需要轮椅协助'] }); this.refresh(); },
   onHide() { this.stop(); }, onUnload() { this.stop(); },
   stop() { this.active = false; this.epoch++; clearTimeout(this.timer); },

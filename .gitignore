@@ -1,6 +1,0 @@
-server/.env
-server/directory.local.json
-server/data/
-*.sqlite
-*.sqlite-shm
-*.sqlite-wal
