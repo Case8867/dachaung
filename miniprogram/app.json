@@ -4,6 +4,7 @@
     "pages/orders/index",
     "pages/messages/index",
     "pages/me/index",
+    "pages/login/index",
     "pages/form/index",
     "pages/detail/index",
     "pages/records/index",

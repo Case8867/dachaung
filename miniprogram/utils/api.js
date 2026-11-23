@@ -10,7 +10,12 @@ function request(path, method = 'GET', data, anonymous = false) {
       success(res) {
         if (!anonymous && token !== wx.getStorageSync('sessionToken')) return reject(new Error('登录状态已变更，请重新加载'));
         if (res.statusCode >= 200 && res.statusCode < 300 && res.data && res.data.code === 0) resolve(res.data.data);
-        else reject(new Error((res.data && res.data.message) || '服务暂不可用'));
+        else {
+          const error = new Error((res.data && res.data.message) || '服务暂不可用');
+          error.statusCode = res.statusCode;
+          error.code = res.data && res.data.code;
+          reject(error);
+        }
       },
       fail() { reject(new Error('网络连接失败，请稍后重试')); },
     });
@@ -33,6 +38,10 @@ function createOrder(order) {
 module.exports = {
   request, validateOrder, createOrder,
   bootstrap: (code) => request('/auth/wechat', 'POST', { code }, true),
+  sendAuthCode: (data) => request('/auth/sms-code', 'POST', data, true),
+  loginAccount: (data) => request('/auth/login', 'POST', data, true),
+  registerAccount: (data) => request('/auth/register', 'POST', data, true),
+  resetAccountPassword: (data) => request('/auth/password/reset', 'POST', data, true),
   verifyPhoneNumber: (code) => request('/account/phone', 'POST', { code }),
   lookupBindingPhone: (phone) => request('/bindings/lookup-phone', 'POST', { phone }),
   listBindings: () => request('/bindings'),

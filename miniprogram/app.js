@@ -3,16 +3,12 @@ function normalizeRole(role) { return role === 'guide' ? 'guide' : 'user'; }
 App({
   globalData: { role: 'user' },
   onLaunch() {
-    const key = require('./config').mode === 'demo' ? 'demoRole' : 'sessionRole';
-    const storedRole = wx.getStorageSync(key);
-    const role = normalizeRole(storedRole);
+    const demo = require('./config').mode === 'demo';
+    const key = demo ? 'demoRole' : 'sessionRole';
+    const token = wx.getStorageSync('sessionToken');
+    const signedIn = typeof token === 'string' && !!token && (demo ? token.startsWith('demo-auth-') : !token.startsWith('demo-auth-'));
+    const role = signedIn ? normalizeRole(wx.getStorageSync('sessionRole')) : 'user';
     this.globalData.role = role;
-    if (storedRole !== role) wx.setStorageSync(key, role);
-  },
-  setRole(role) {
-    if (require('./config').mode !== 'demo') return;
-    this.globalData.role = normalizeRole(role);
-    wx.setStorageSync('demoRole', this.globalData.role);
-    wx.switchTab({ url: '/pages/home/index' });
+    if (wx.getStorageSync(key) !== role) wx.setStorageSync(key, role);
   },
 });

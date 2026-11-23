@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const ui = require('../miniprogram/utils/ui');
 const config = require('../miniprogram/config');
 
-test('legacy local roles migrate to user while guide remains distinct', () => {
+test('startup restores a signed-in role and ignores standalone legacy role switches', () => {
   const storage = new Map();
   let definition;
   const wx = {
@@ -28,7 +28,14 @@ test('legacy local roles migrate to user while guide remains distinct', () => {
   }
   storage.set('demoRole', 'guide');
   definition.onLaunch();
+  assert.equal(definition.globalData.role, 'user');
+  storage.set('sessionToken', 'demo-auth-existing');
+  storage.set('sessionRole', 'guide');
+  definition.onLaunch();
   assert.equal(definition.globalData.role, 'guide');
+  storage.set('sessionToken', 'production-token');
+  definition.onLaunch();
+  assert.equal(definition.globalData.role, 'user');
 });
 
 test('user-facing pages do not expose record sharing or local-demo annotations', () => {
@@ -48,8 +55,10 @@ test('user-facing pages do not expose record sharing or local-demo annotations',
   const me = fs.readFileSync(path.join(pagesRoot, 'me', 'index.wxml'), 'utf8');
   assert.doesNotMatch(home, /role===['"]family|安心陪诊/);
   assert.doesNotMatch(me, /长者|家属|演示身份/);
-  assert.match(me, /data-role="user"/);
-  assert.match(me, /data-role="guide"/);
+  assert.doesNotMatch(me, /工作台|chooseRole/);
+  const login = fs.readFileSync(path.join(pagesRoot, 'login', 'index.wxml'), 'utf8');
+  assert.match(login, /data-role="user"/);
+  assert.match(login, /data-role="guide"/);
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'miniprogram', 'app.json'), 'utf8'), /安程医伴/);
   assert.doesNotMatch(fs.readFileSync(path.join(pagesRoot, 'record-detail', 'index.wxml'), 'utf8'), /share|分享/);
   assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '..', 'miniprogram', 'app.json'), 'utf8'), /pages\/share\/index/);
