@@ -2,11 +2,12 @@
   <scroll-view scroll-x="{{true}}" class="filter-scroll"><view class="filter-tabs"><view wx:for="{{filters}}" wx:key="id" class="filter-tab {{filter===item.id?'active':''}}" bindtap="filter" data-value="{{item.id}}" aria-role="tab" aria-selected="{{filter===item.id}}">{{item.label}}</view></view></scroll-view>
   <view wx:if="{{loading}}" class="empty">正在加载订单…</view>
   <view wx:elif="{{error}}" class="empty"><image class="state-illustration" src="/assets/ui/circle-alert-blue.png"/><view class="state-title">订单暂时没有加载出来</view><view>{{error}}</view><button class="btn secondary" bindtap="refresh">重新加载</button></view>
-  <block wx:else><view wx:for="{{listing.visible}}" wx:key="id" class="card order-card">
+  <block wx:else><view wx:for="{{listing.visible}}" wx:key="id" class="card order-card" bindtap="detail" data-id="{{item.id}}" hover-class="pressed" aria-role="button" aria-label="查看{{item.hospital}}的订单详情">
     <view class="row"><text class="muted">{{item.fullDate}}</text><text class="tag {{item.status==='pending'?'warn':item.status==='cancelled'?'neutral':''}}">{{item.status==='pending'?'待接单':item.status==='accepted'?'已接单':item.status==='serving'?'服务中':item.status==='completed'?'已完成':'已取消'}}</text></view>
     <view class="order-title">{{item.hospital}}</view><view class="muted">{{item.department}} · {{item.patientName}}</view>
     <view class="order-time"><ui-icon name="clock" tone="green" size="{{20}}"/><text>{{item.timeText}}</text><text class="muted">就诊</text></view>
-    <view class="order-bottom"><text class="muted">预算 ¥{{item.budgetMin}}–{{item.budgetMax}}</text><button class="small-button" bindtap="detail" data-id="{{item.id}}">查看详情<ui-icon name="arrow-right" tone="green" size="{{18}}"/></button></view>
+    <view wx:if="{{item.permissions.canCall}}" class="order-contact-row"><view class="order-counterpart"><text class="muted">{{role==='guide'?'下单客户':'陪诊师'}}</text><text>{{role==='guide'?(item.customerName||'下单客户'):item.guideName}}</text></view><order-contact order-id="{{item.id}}" enabled="{{item.permissions.canCall}}"/></view>
+    <view class="order-bottom"><text class="muted">预算 ¥{{item.budgetMin}}–{{item.budgetMax}}</text><button class="small-button" catchtap="detail" data-id="{{item.id}}">查看详情<ui-icon name="arrow-right" tone="green" size="{{18}}"/></button></view>
   </view><view wx:if="{{!listing.visible.length}}" class="empty"><image class="state-illustration" src="/assets/ui/clipboard-list-blue.png"/><view class="state-title">{{filter==='all'?'还没有陪诊订单':'暂无此状态的订单'}}</view><view>{{role==='guide'?'可以去订单广场看看':'安排好时间，就可以预约陪诊。'}}</view></view></block>
   <button wx:if="{{role!=='guide'}}" class="btn" bindtap="create"><ui-icon name="plus" tone="green"/><text>预约陪诊</text></button>
 </view>

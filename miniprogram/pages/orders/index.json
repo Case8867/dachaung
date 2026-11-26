@@ -1,1 +1,1 @@
-{"navigationBarTitleText":"订单","navigationBarBackgroundColor":"#f1f6f8"}
+{"navigationBarTitleText":"订单","navigationBarBackgroundColor":"#f1f6f8","usingComponents":{"order-contact":"/components/order-contact/index"}}

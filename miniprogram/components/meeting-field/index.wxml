@@ -1,0 +1,5 @@
+<choice-field label="见面地点" options="{{options}}" value="{{value.type}}" placeholder="请选择见面地点" disabled="{{disabled}}" bindchange="choose"/>
+<block wx:if="{{value.type}}">
+  <text class="label">{{value.type==='custom'?'具体见面地点':'补充位置（选填）'}}</text>
+  <input class="location-input" value="{{value.detail}}" maxlength="120" disabled="{{disabled}}" placeholder="请写清院区、楼栋或附近标志" bindinput="input" aria-label="{{value.type==='custom'?'具体见面地点':'补充位置'}}"/>
+</block>

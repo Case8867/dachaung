@@ -1,10 +1,11 @@
 const config = require('../config');
 const api = require('./api');
 const directory = require('./directory');
+const meeting = require('./meeting');
 
 const seed = {
   orders: [
-    { id: 'demo-1', hospital: '东城人民医院', department: '心内科', visitAt: '2026-11-05 08:30', patientName: '王阿姨', budgetMin: 180, budgetMax: 260, serviceItems: ['陪同挂号', '候诊陪同'], notes: '步行较慢', status: 'accepted', guideId: 'guide-demo', guideName: '周师傅（示例）', events: [{ title: '陪诊师已接单', at: '2026-11-02 10:12', by: '周师傅' }] },
+    { id: 'demo-1', hospital: '东城人民医院', department: '心内科', visitAt: '2026-11-05 08:30', patientName: '王阿姨', budgetMin: 180, budgetMax: 260, serviceItems: ['陪同挂号', '候诊陪同'], notes: '步行较慢', status: 'accepted', guideId: 'guide-demo', guideName: '周师傅（示例）', meeting: { type: 'outpatient_lobby', detail: '一层服务台旁', revision: 1, confirmedBy: ['user'], updatedBy: 'user' }, events: [{ title: '陪诊师已接单', at: '2026-11-02 10:12', by: '周师傅' }] },
     { id: 'demo-2', hospital: '市第二医院', department: '内分泌科', visitAt: '2026-10-21 09:00', patientName: '王阿姨', budgetMin: 160, budgetMax: 220, serviceItems: ['复诊陪同'], notes: '', status: 'completed', guideId: 'guide-demo', guideName: '周师傅（示例）', events: [{ title: '服务已完成', at: '2026-10-21 12:00', by: '周师傅' }] },
   ],
   records: [{ id: 'record-1', title: '心电图检查报告', hospital: '东城人民医院', recordDate: '2026-10-21', patientName: '王阿姨', demo: true }],
@@ -28,6 +29,27 @@ function id() { return 'demo-' + Date.now() + '-' + Math.floor(Math.random() * 1
 function role() { return wx.getStorageSync('demoRole') === 'guide' ? 'guide' : 'user'; }
 function requireDemoUserDataAccess() { if (config.mode === 'demo' && role() === 'guide') throw new Error('仅用户可操作个人资料'); }
 function visible(order) { return role() !== 'guide' || order.guideId === 'guide-demo' || (!order.guideId && order.status === 'pending'); }
+function participant(order) { return role() !== 'guide' || order.guideId === 'guide-demo'; }
+function demoOrder(order) {
+  if (!order) return order;
+  if (!participant(order)) {
+    const result = {};
+    for (const key of ['id', 'hospitalId', 'hospital', 'city', 'department', 'visitAt', 'budgetMin', 'budgetMax', 'serviceItems', 'status']) result[key] = order[key];
+    return { ...result, events: [] };
+  }
+  const active = ['accepted', 'serving'].includes(order.status);
+  const canEditMeeting = active || role() !== 'guide' && order.status === 'pending';
+  return { ...order, customerName: '下单客户（示例）', permissions: {
+    canCall: active && !!order.guideId,
+    canEditMeeting,
+    canConfirmMeeting: active && !!order.meeting && !(order.meeting.confirmedBy || []).includes(role()),
+  } };
+}
+function coordinatedOrder(orderId) {
+  const data = localData(), order = data.orders.find(item => item.id === orderId);
+  if (!order || !participant(order)) throw new Error('没有此订单的操作权限');
+  return { data, order };
+}
 
 async function createOrder(order) {
   const error = api.validateOrder(order);
@@ -37,8 +59,43 @@ async function createOrder(order) {
   if (role() === 'guide') throw new Error('请使用用户端预约陪诊');
   const guide = order.guideId && directory.guides.find(g => g.id === order.guideId);
   if (order.guideId && !guide) throw new Error('所选陪诊师不存在');
-  const created = { ...order, id: id(), status: 'pending', guideName: guide ? guide.name : '', events: [{ title: guide ? '已向陪诊师发出预约' : '已发布陪诊需求', at: now(), by: '用户' }] };
-  data.orders.unshift(created); save(data); return created;
+  const created = { ...order, ...(order.meeting ? { meeting: { type: order.meeting.type, detail: order.meeting.detail.trim(), revision: 1, confirmedBy: ['user'], updatedBy: 'user' } } : {}), id: id(), status: 'pending', guideName: guide ? guide.name : '', events: [{ title: guide ? '已向陪诊师发出预约' : '已发布陪诊需求', at: now(), by: '用户' }] };
+  data.orders.unshift(created); save(data); return demoOrder(created);
+}
+
+async function updateMeeting(orderId, body) {
+  const error = meeting.validate(body);
+  if (error) throw new Error(error);
+  if (!Number.isInteger(body.expectedRevision) || body.expectedRevision < 0) throw new Error('请重新加载地点后重试');
+  const payload = { type: body.type, detail: body.detail.trim(), expectedRevision: body.expectedRevision };
+  if (config.mode === 'api') return api.updateMeeting(orderId, payload);
+  const { data, order } = coordinatedOrder(orderId);
+  if (!demoOrder(order).permissions.canEditMeeting) throw new Error('当前订单不可修改地点');
+  const revision = order.meeting ? order.meeting.revision : 0;
+  if (revision !== body.expectedRevision) throw new Error('见面地点已更新，请重新加载后确认');
+  if (order.meeting && order.meeting.type === payload.type && order.meeting.detail === payload.detail) return demoOrder(order);
+  order.meeting = { type: payload.type, detail: payload.detail, revision: revision + 1, confirmedBy: [role()], updatedBy: role() };
+  order.events.push({ title: '见面地点已更新', at: now(), by: role() === 'guide' ? '陪诊师' : '下单客户' });
+  save(data); return demoOrder(order);
+}
+async function confirmMeeting(orderId, expectedRevision) {
+  if (!Number.isInteger(expectedRevision) || expectedRevision < 1) throw new Error('请先约定见面地点');
+  if (config.mode === 'api') return api.confirmMeeting(orderId, expectedRevision);
+  const { data, order } = coordinatedOrder(orderId);
+  if (!['accepted', 'serving'].includes(order.status)) throw new Error('当前订单不可确认地点');
+  if (!order.meeting || order.meeting.revision !== expectedRevision) throw new Error('见面地点已更新，请重新加载后确认');
+  if (!order.meeting.confirmedBy.includes(role())) {
+    order.meeting.confirmedBy.push(role());
+    order.events.push({ title: '已确认见面地点', at: now(), by: role() === 'guide' ? '陪诊师' : '下单客户' });
+    save(data);
+  }
+  return demoOrder(order);
+}
+async function getOrderContact(orderId) {
+  if (config.mode === 'api') return api.getOrderContact(orderId);
+  const { order } = coordinatedOrder(orderId);
+  if (!demoOrder(order).permissions.canCall) throw new Error('接单后至服务结束前可电话联系');
+  return { demo: true, role: role() === 'guide' ? 'user' : 'guide', name: role() === 'guide' ? '下单客户（示例）' : order.guideName };
 }
 
 async function acceptOrder(orderId) {
@@ -130,7 +187,7 @@ async function agentReply(messages) {
 }
 
 module.exports = {
-  mode: config.mode, listOrders: () => config.mode === 'api' ? api.listOrders() : Promise.resolve(localData().orders.filter(visible)),
+  mode: config.mode, listOrders: () => config.mode === 'api' ? api.listOrders() : Promise.resolve(localData().orders.filter(visible).map(demoOrder)),
   verifyPhoneNumber: (code) => config.mode === 'api' ? api.verifyPhoneNumber(code) : Promise.reject(new Error('账号服务暂不可用')),
   lookupBindingPhone: (phone) => config.mode === 'api' ? api.lookupBindingPhone(phone) : Promise.reject(new Error('账号服务暂不可用')),
   listBindings: () => config.mode === 'api' ? api.listBindings() : Promise.resolve({ incoming: [], outgoing: [] }),
@@ -138,8 +195,8 @@ module.exports = {
   createBindingInvite: () => config.mode === 'api' ? api.createBindingInvite() : Promise.reject(new Error('账号服务暂不可用')),
   redeemBindingInvite: (token) => config.mode === 'api' ? api.redeemBindingInvite(token) : Promise.reject(new Error('账号服务暂不可用')),
   respondBinding: (id, action) => config.mode === 'api' ? api.respondBinding(id, action) : Promise.reject(new Error('账号服务暂不可用')),
-  listAvailableOrders: () => config.mode === 'api' ? api.listAvailableOrders() : Promise.resolve(localData().orders.filter(x => x.status === 'pending' && visible(x))),
-  getOrder: async (orderId) => config.mode === 'api' ? api.getOrder(orderId) : localData().orders.find(x => x.id === orderId && visible(x)),
+  listAvailableOrders: () => config.mode === 'api' ? api.listAvailableOrders() : Promise.resolve(localData().orders.filter(x => x.status === 'pending' && visible(x)).map(demoOrder)),
+  getOrder: async (orderId) => config.mode === 'api' ? api.getOrder(orderId) : demoOrder(localData().orders.find(x => x.id === orderId && visible(x))),
   listRecords: () => config.mode === 'demo' && role() === 'guide' ? Promise.resolve([]) : list('records', api.listRecords),
   getRecord: (recordId) => config.mode === 'demo' && role() === 'guide' ? Promise.resolve(undefined) : config.mode === 'api' ? api.getRecord(recordId) : Promise.resolve(localData().records.find(x => x.id === recordId)),
   listReminders: () => config.mode === 'demo' && role() === 'guide' ? Promise.resolve([]) : list('reminders', api.listReminders),
@@ -163,4 +220,5 @@ module.exports = {
   listConversations: async () => config.mode === 'api' ? api.listConversations() : localData().orders.filter(o => o.guideId && visible(o)).map(o => ({ id: o.id, title: role() === 'guide' ? o.patientName : o.guideName, subtitle: o.hospital, status: o.status })),
   listChatMessages, sendChatMessage, agentReply,
   createOrder, acceptOrder, cancelOrder, addServiceEvent, createReminder, toggleReminder, addRecord, review,
+  updateMeeting, confirmMeeting, getOrderContact,
 };

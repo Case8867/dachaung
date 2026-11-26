@@ -12,7 +12,7 @@ async function main() {
   const tones = { muted: '#626F78', green: '#13745D', blue: '#447FB7', apricot: '#B96539', gold: '#9B7935', ink: '#2D363B' };
   const names = ['house','clipboard-list','user-round','arrow-left','arrow-right','arrow-up','chevron-right','chevron-down','plus','history','search','x','map-pin','refresh-cw','shield-check','info','check','circle-check','calendar-days','clock','users-round','building-2','folder-heart','alarm-clock','message-circle','notebook-tabs','map-pinned','star','wallet','badge-check','scan-line','qr-code','file-text','stethoscope','hospital','log-out','image','circle-alert','link','eye','eye-off'];
   const available = await fs.readdir(path.join(sourceDir, 'lucide-icons'));
-  const aliases = { info: 'circle-alert', clock: 'clock-3', phone: 'message-circle' };
+  const aliases = { info: 'circle-alert', clock: 'clock-3' };
   for (const name of names) {
     const actual = available.includes(name + '.svg') ? name : aliases[name];
     if (!actual || !available.includes(actual + '.svg')) throw new Error('Missing Lucide icon ' + name);

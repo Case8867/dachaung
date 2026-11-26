@@ -1,9 +1,9 @@
 <view class="home-page">
   <view class="home-city"><button class="city-button" bindtap="city"><ui-icon name="map-pin" tone="green" size="{{18}}"/><text>{{cityLabel}}</text><ui-icon name="chevron-down" tone="green" size="{{16}}"/></button></view>
-  <view class="booking-hero">
-    <view class="hero-copy"><view class="hero-title">{{role==='guide'?'今日服务安排':'陪诊预约'}}</view><view class="hero-sub">{{role==='guide'?'查看订单，安排陪诊服务':'挂号、候诊、检查有人陪'}}</view><button class="book-button" bindtap="go" data-url="/pages/form/index"><text>{{role==='guide'?'去接单':'预约陪诊'}}</text><ui-icon name="arrow-right" tone="green" size="{{24}}"/></button></view>
+  <button class="booking-hero" bindtap="go" data-url="/pages/form/index" hover-class="pressed" aria-label="{{role==='guide'?'前往订单广场接单':'预约陪诊'}}">
+    <view class="hero-copy"><view class="hero-title"><text>{{role==='guide'?'去接单':'预约陪诊'}}</text><ui-icon name="arrow-right" tone="green" size="{{24}}"/></view><view class="hero-sub">{{role==='guide'?'查看需求，安排陪诊服务':'挂号、候诊、检查有人陪'}}</view></view>
     <image class="booking-art" src="/assets/ui/booking-calendar.png" mode="aspectFit"/>
-  </view>
+  </button>
   <view wx:if="{{role==='guide'}}" class="home-services">
     <button class="service-entry" bindtap="go" data-url="/pages/square/index"><image src="/assets/ui/service-guide.png" class="service-art"/><text>订单广场</text></button>
     <button class="service-entry" bindtap="go" data-url="/pages/guide-profile/index"><image src="/assets/ui/service-hospital.png" class="service-art"/><text>简历资质</text></button>
@@ -20,14 +20,15 @@
     <view class="section-head"><text>{{role==='guide'?'最近服务':'近期就诊'}}</text><text class="link muted" bindtap="go" data-url="/pages/orders/index">全部订单<ui-icon name="chevron-right" size="{{18}}"/></text></view>
     <view wx:if="{{loading}}" class="home-state muted">正在加载就诊安排…</view>
     <view wx:elif="{{error}}" class="error-text">{{error}}<button class="btn secondary" bindtap="retry">重新加载</button></view>
-    <view wx:elif="{{orders.length}}" class="card visit-card">
-      <view class="row"><text class="visit-date">{{orders[0].dateText}}</text><text class="tag {{orders[0].status==='pending'?'warn':orders[0].status==='cancelled'?'neutral':''}}">{{orders[0].status==='completed'?'已完成':orders[0].status==='pending'?'待接单':orders[0].status==='cancelled'?'已取消':orders[0].status==='serving'?'服务中':'已接单'}}</text></view>
-      <view class="visit-hospital">{{orders[0].hospital}}</view><view class="muted">{{orders[0].department}}<text class="meta-divider">|</text>{{orders[0].patientName}}</view>
-      <view class="visit-footer"><view class="visit-time"><text>{{orders[0].timeText}}</text><text class="muted">就诊</text></view><button class="small-button" bindtap="go" data-url="/pages/detail/index?id={{orders[0].id}}">查看安排<ui-icon name="arrow-right" tone="green" size="{{18}}"/></button></view>
+    <view wx:elif="{{orders.length}}" class="card visit-card" bindtap="go" data-url="/pages/detail/index?id={{orders[0].id}}" hover-class="pressed" aria-role="button" aria-label="查看{{orders[0].hospital}}的就诊安排">
+      <view class="visit-heading"><view class="visit-schedule"><text class="visit-date">{{orders[0].dateText}}</text><text class="visit-time">{{orders[0].timeText}}</text></view><text class="tag {{orders[0].status==='pending'?'warn':orders[0].status==='cancelled'?'neutral':''}}">{{orders[0].status==='completed'?'已完成':orders[0].status==='pending'?'待接单':orders[0].status==='cancelled'?'已取消':orders[0].status==='serving'?'服务中':'已接单'}}</text></view>
+      <view class="visit-hospital">{{orders[0].hospital}}</view>
+      <view class="visit-footer"><view class="visit-meta muted"><text>{{orders[0].department}}</text><text class="meta-divider">·</text><text>{{orders[0].patientName}}</text></view><button class="small-button" catchtap="go" data-url="/pages/detail/index?id={{orders[0].id}}">查看安排<ui-icon name="arrow-right" tone="green" size="{{18}}"/></button><ui-icon class="visit-chevron" name="chevron-right" tone="green" size="{{20}}"/></view>
     </view>
-    <view wx:else class="card home-state"><view class="card-title">还没有陪诊安排</view><view class="muted">选好医院和时间，就可以预约。</view><button class="link" bindtap="go" data-url="/pages/form/index">预约陪诊<ui-icon name="arrow-right" tone="green" size="{{18}}"/></button></view>
+    <view wx:else class="card home-state"><view class="card-title">还没有陪诊安排</view><view class="muted">选好时间，安心就诊</view><button class="link" bindtap="go" data-url="/pages/form/index">去预约<ui-icon name="arrow-right" tone="green" size="{{18}}"/></button></view>
   </view>
-  <view class="assistant-band"><view class="assistant-band-head" bindtap="go" data-url="/pages/messages/index"><image class="band-bot" src="/assets/ui/assistant.png"/><view class="grow"><view class="assistant-name">AI 就医助手</view><view class="muted small">就诊准备和流程疑问，都可以问</view></view><text class="link">去聊聊<ui-icon name="chevron-right" tone="green" size="{{18}}"/></text></view><button class="question-entry" bindtap="ask"><text>第一次陪诊，需要准备什么？</text><ui-icon name="arrow-right" tone="green" size="{{22}}"/></button></view>
-  <view class="home-family" bindtap="go" data-url="/pages/family/index"><ui-icon name="users-round" tone="blue" size="{{22}}"/><text>绑定家人</text><text class="muted small">为家人安排陪诊</text><ui-icon name="chevron-right" size="{{18}}"/></view>
+  <view class="home-shortcuts">
+    <button class="home-assistant" bindtap="go" data-url="/pages/messages/index" hover-class="pressed" aria-label="进入 AI 对话"><image class="band-bot" src="/assets/ui/assistant.png"/><view class="shortcut-copy"><view class="assistant-name">AI 就医助手</view><view class="muted small">点此对话</view></view></button>
+    <button class="home-family" bindtap="go" data-url="/pages/family/index" hover-class="pressed"><ui-icon class="family-glyph" name="users-round" tone="blue" size="{{24}}"/><view class="shortcut-copy"><view>绑定家人</view><view class="muted small">为家人预约</view></view></button>
+  </view>
 </view>
-<assistant-entry bottom-inset="{{96}}"/>

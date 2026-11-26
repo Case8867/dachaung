@@ -1,1 +1,1 @@
-{"navigationBarTitleText":"预约陪诊","usingComponents":{"choice-field":"/components/choice-field/index"},"navigationBarBackgroundColor":"#f0f7f6"}
+{"navigationBarTitleText":"预约陪诊","usingComponents":{"choice-field":"/components/choice-field/index","meeting-field":"/components/meeting-field/index"},"navigationBarBackgroundColor":"#f0f7f6"}

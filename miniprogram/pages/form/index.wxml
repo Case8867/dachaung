@@ -15,9 +15,18 @@
       <choice-field label="医院 / 院区" options="{{hospitals}}" value="{{order.hospitalId}}" bindchange="hospital" placeholder="请选择就诊医院"/>
       <view wx:if="{{!hospitals.length}}" class="muted">当前城市暂无医院目录，请更换城市。</view>
       <choice-field label="就诊科室" options="{{departments}}" value="{{order.department}}" bindchange="department" placeholder="{{order.hospitalId?'请选择就诊科室':'请先选择医院'}}"/>
+      <button class="department-help" bindtap="toggleAdvice" aria-expanded="{{adviceOpen}}"><image class="help-mark" src="/assets/ui/assistant.png"/><text>不知道挂哪科？AI 帮选</text><ui-icon name="{{adviceOpen?'chevron-down':'chevron-right'}}" tone="blue" size="{{18}}"/></button>
+      <view wx:if="{{adviceOpen}}" class="department-advice">
+        <textarea class="symptom-input" value="{{symptomText}}" maxlength="300" placeholder="说说主要不适、持续多久，或本次复诊需求" bindinput="symptoms" aria-label="描述主要不适或就诊需求" adjust-position="{{true}}"/>
+        <button class="btn blue-button advice-button" bindtap="askDepartment" loading="{{adviceBusy}}" disabled="{{adviceBusy||!symptomText}}">{{adviceBusy?'正在整理建议':'获取科室建议'}}</button>
+        <view wx:if="{{adviceError}}" class="advice-error">{{adviceError}}，请重试。</view>
+        <view wx:if="{{departmentAdvice}}" class="advice-output" selectable="{{true}}">{{departmentAdvice}}</view>
+        <view class="advice-note">建议仅供参考，以医院分诊为准。请在上方自行选择科室。</view>
+      </view>
       <choice-field label="就诊医生（可选）" options="{{doctors}}" value="{{order.doctorId}}" bindchange="doctor" placeholder="暂不指定医生" disabled="{{!order.department||doctorLoading}}"/>
       <view class="field-grid"><view><text class="field-label">就诊日期</text><picker mode="date" value="{{date}}" start="{{minDate}}" bindchange="pickDate"><view class="field picker-field"><text>{{date||'选择日期'}}</text><ui-icon name="calendar-days" tone="green" size="{{18}}"/></view></picker></view><view><text class="field-label">就诊时间</text><picker mode="time" value="{{time}}" bindchange="pickTime"><view class="field picker-field"><text>{{time}}</text><ui-icon name="clock" tone="green" size="{{18}}"/></view></picker></view></view>
       <view class="hint booking-note"><ui-icon name="info" size="{{16}}"/><text class="hint-copy">医生信息用于陪诊沟通，不代表医院号源或挂号成功。</text></view>
+      <view class="meeting-booking"><view class="section-title"><ui-icon name="map-pin" tone="blue" size="{{22}}"/><text>见面安排</text></view><meeting-field value="{{order.meeting}}" bindchange="meeting"/><view class="muted meeting-note">地点以所选院区为准，接单后由双方确认。</view></view>
     </view>
     <view wx:if="{{step===3}}" class="booking-section"><view class="section-title">陪诊事项</view>
       <view class="service-choice" bindtap="toggle" data-key="register" aria-role="checkbox" aria-checked="{{selected.register}}"><view class="service-symbol"><ui-icon name="notebook-tabs" tone="green" size="{{26}}"/></view><view class="grow"><view>陪同挂号</view><view class="muted small">协助熟悉挂号流程</view></view><view class="check-mark {{selected.register?'checked':''}}"><ui-icon wx:if="{{selected.register}}" name="check" tone="green" size="{{16}}"/></view></view>
@@ -28,6 +37,7 @@
     </view>
     <view wx:if="{{step===4}}" class="booking-section"><view class="section-title">就诊安排</view><view class="confirm-hospital">{{order.hospital}}</view><view class="confirm-date">{{date}}<text>{{time}}</text></view><view class="line"></view>
       <view class="info-row"><text class="info-label">服务对象</text><text class="info-value">{{order.patientName}}</text></view><view class="info-row"><text class="info-label">就诊科室</text><text class="info-value">{{order.department}}</text></view><view wx:if="{{order.doctorName}}" class="info-row"><text class="info-label">就诊医生</text><text class="info-value">{{order.doctorName}}</text></view><view class="info-row"><text class="info-label">陪诊师</text><text class="info-value">{{order.guideName||'平台匹配'}}</text></view><text class="field-label">服务事项</text><view>{{serviceItemsText}}</view><view wx:if="{{order.notes}}" class="muted">{{order.notes}}</view>
+      <view class="info-row"><text class="info-label">见面地点</text><text class="info-value">{{meetingText}}</text></view>
       <choice-field label="服务预算" options="{{budgets}}" value="{{budgetId}}" bindchange="budget" placeholder="选择预算区间"/>
       <view class="hint booking-note">最终服务内容和费用需与陪诊师确认。</view>
     </view>

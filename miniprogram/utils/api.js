@@ -1,4 +1,5 @@
 const config = require('../config');
+const meeting = require('./meeting');
 
 function request(path, method = 'GET', data, anonymous = false) {
   const token = wx.getStorageSync('sessionToken');
@@ -27,6 +28,7 @@ function validateOrder(order) {
   const min = Number(order.budgetMin), max = Number(order.budgetMax);
   if (!Number.isInteger(min) || !Number.isInteger(max) || min <= 0 || max < min) return '请填写正确的预算区间';
   if (!Array.isArray(order.serviceItems) || !order.serviceItems.length) return '请至少选择一项服务';
+  if (order.meeting) return meeting.validate(order.meeting) || null;
   return null;
 }
 
@@ -58,6 +60,9 @@ module.exports = {
   acceptOrder: (id) => request('/orders/' + encodeURIComponent(id) + '/accept', 'POST'),
   updateOrder: (id, data) => request('/orders/' + encodeURIComponent(id), 'PATCH', data),
   cancelOrder: (id, reason) => request('/orders/' + encodeURIComponent(id) + '/cancel', 'POST', { reason }),
+  updateMeeting: (id, data) => request('/orders/' + encodeURIComponent(id) + '/meeting', 'PUT', data),
+  confirmMeeting: (id, expectedRevision) => request('/orders/' + encodeURIComponent(id) + '/meeting/confirm', 'POST', { expectedRevision }),
+  getOrderContact: (id) => request('/orders/' + encodeURIComponent(id) + '/contact'),
   listRecords: () => request('/records'),
   getRecord: (id) => request('/records/' + encodeURIComponent(id)),
   createRecord: (data) => request('/records', 'POST', data),

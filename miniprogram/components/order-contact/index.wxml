@@ -1,0 +1,1 @@
+<button class="call-button {{busy||!enabled?'disabled':''}}" loading="{{busy}}" disabled="{{busy||!enabled}}" catchtap="call" aria-label="拨打订单对方电话"><image wx:if="{{!busy}}" src="/assets/ui/phone-green.png" class="phone-icon"/><text>拨打电话</text></button>
