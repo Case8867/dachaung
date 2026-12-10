@@ -67,9 +67,8 @@ class Settings(BaseSettings):
     ai_api_key: str = ""
     ai_timeout: float = 30.0
     ai_max_retries: int = Field(default=1, ge=0, le=5)
-    # 旧版自定义网关配置（兼容保留）：仅在 AI_BASE_URL 为空时作为 base_url 来源，
-    # AI_AGENT_TOKEN 仅在 AI_API_KEY 为空时作为 api_key 来源，AI_UPSTREAM_TIMEOUT
-    # 仅在 AI_TIMEOUT 未显式设置时作为 timeout 来源。后续版本将移除。
+    # 旧版自定义网关配置：仅用于显式 AI_PROVIDER_MODE=legacy。
+    # openai 模式不读取以下变量，配置不完整时也不回落到旧网关；后续版本将移除。
     ai_agent_url: str = ""
     ai_agent_token: str = ""
     ai_upstream_timeout: float = 0.0

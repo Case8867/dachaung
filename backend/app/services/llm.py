@@ -1,7 +1,8 @@
-"""统一 LLM Provider 层（M7.2.8-C-1/C-3）。
+"""统一 LLM Provider 层（M7.2.8-C-1/C-3/C-3.1）。
 
 唯一的模型调用入口与错误分类来源：
-- 三种模式由 `AI_PROVIDER_MODE` 显式决定：off / mock / openai；
+- 四种模式由 `AI_PROVIDER_MODE` 显式决定：off / mock / openai / legacy；
+- `legacy` 为旧网关 `{messages}->{'reply'}`，仅显式启用；openai 不隐式回落到它；
 - `OpenAiCompatProvider` 实现标准 Chat Completions 文本调用（本层不做 SSE，留 C-4）；
 - `MockProvider` 仅在非生产环境显式开启，回复带明确 mock 来源标识；
 - 所有 Provider 把底层异常转成结构化 `AiCallError`，业务层只按 error code 映射；
