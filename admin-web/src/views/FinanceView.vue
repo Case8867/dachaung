@@ -120,6 +120,51 @@
           </el-table-column>
         </el-table>
       </el-tab-pane>
+
+      <el-tab-pane label="退款追偿" name="recoveries">
+        <el-alert
+          type="warning"
+          :closable="false"
+          show-icon
+          title="出款后发生退款时的应追回金额；原出款记录不会被改写。追偿完成需人工登记。"
+          style="margin-bottom: 12px"
+        />
+        <el-table :data="recoveries" v-loading="loading" border>
+          <el-table-column prop="orderId" label="订单号" width="190">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="openOrder(row.orderId)">{{ row.orderId }}</el-button>
+            </template>
+          </el-table-column>
+          <el-table-column prop="providerId" label="陪诊师" width="130" />
+          <el-table-column label="应追回" width="120" align="right">
+            <template #default="{ row }">{{ money(row.amountCents) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="120">
+            <template #default="{ row }">
+              <el-tag :type="row.status === 'RECOVERED' ? 'success' : 'warning'" size="small">
+                {{ row.status === 'RECOVERED' ? '已追偿' : '待追偿' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="note" label="备注" min-width="160" />
+          <el-table-column label="追偿时间" width="160">
+            <template #default="{ row }">{{ row.recoveredAt ? formatTime(row.recoveredAt) : '—' }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="130" fixed="right">
+            <template #default="{ row }">
+              <el-button
+                v-if="row.status !== 'RECOVERED'"
+                link
+                type="primary"
+                @click="recover(row)"
+              >
+                标记已追偿
+              </el-button>
+              <span v-else class="muted">已处理</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
     </el-tabs>
 
     <el-dialog v-model="payoutVisible" title="登记实际出款" width="440px">
@@ -162,7 +207,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 
-import { adminApi, type Payment, type Refund, type Settlement } from '@/api/admin'
+import { adminApi, type Payment, type Recovery, type Refund, type Settlement } from '@/api/admin'
 import { formatTime, money } from '@/utils/format'
 import { canMarkSettled } from '@/utils/settlement'
 
@@ -171,6 +216,7 @@ const tab = ref('payments')
 const payments = ref<Payment[]>([])
 const refunds = ref<Refund[]>([])
 const settlements = ref<Settlement[]>([])
+const recoveries = ref<Recovery[]>([])
 const orderId = ref('')
 const settlementStatus = ref('')
 const loading = ref(false)
@@ -192,8 +238,10 @@ async function load() {
       payments.value = (await adminApi.payments({ limit: 100, offset: 0 })).items
     } else if (tab.value === 'refunds') {
       refunds.value = (await adminApi.refunds({ orderId: orderId.value, limit: 100, offset: 0 })).items
-    } else {
+    } else if (tab.value === 'settlements') {
       settlements.value = await adminApi.settlements({ status: settlementStatus.value, limit: 200 })
+    } else {
+      recoveries.value = await adminApi.recoveries({ limit: 200 })
     }
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '加载失败')
@@ -219,6 +267,21 @@ async function changeStatus(id: string, status: 'SETTLED' | 'CANCELLED') {
 
 function openOrder(id: string) {
   router.push(`/orders/${id}`)
+}
+
+async function recover(row: Recovery) {
+  try {
+    const { value } = await ElMessageBox.prompt('登记追偿完成（备注写入审计日志）', '追偿确认', {
+      inputPlaceholder: '如：已从下次结算抵扣',
+      inputValidator: (v) => (v && v.trim().length >= 2) || '请填写备注',
+      type: 'warning',
+    })
+    await adminApi.recoverItem(row.id, { note: value.trim() })
+    ElMessage.success('已登记追偿')
+    await load()
+  } catch (err) {
+    if (err instanceof Error) ElMessage.error(err.message)
+  }
 }
 
 function openPayout(row: Settlement) {
@@ -255,3 +318,10 @@ async function submitPayout() {
 
 onMounted(load)
 </script>
+
+<style scoped>
+.muted {
+  color: var(--admin-muted);
+  font-size: 13px;
+}
+</style>

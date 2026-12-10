@@ -49,7 +49,15 @@ export interface OrderDetail extends OrderSummary {
   events: Array<{ id: string; title: string; type: string; source: string; at: string; by: string; abnormalReason: string }>
   assignments: Array<{ id: string; providerId: string; type: string; status: string; acceptedAt: string; releasedAt: string | null; changeReason: string }>
   payments: Array<{ id: string; type: string; amountCents: number; status: string; paidAt: string | null }>
-  refunds: Array<{ id: string; amountCents: number; reason: string; status: string; createdAt: string }>
+  refunds: Array<{
+    id: string
+    paymentId: string
+    amountCents: number
+    reason: string
+    status: string
+    failureReason?: string
+    createdAt: string
+  }>
   complaints: Array<{ id: string; type: string; status: string; description: string; createdAt: string }>
   replacementRequests: Array<{ id: string; fromProviderId: string; toProviderId: string; status: string; reason: string; createdAt: string }>
 }
@@ -226,6 +234,35 @@ export interface Dashboard {
   pendingRefunds: number
 }
 
+export interface AftersaleOrder {
+  id: string
+  patientName: string
+  hospital: string
+  department: string
+  visitAt: string | null
+  source: string
+  preStatus: string
+  paymentStatus: string
+  settlementStatus: string
+  refundCents: number
+  cancelStage: string
+  hasPendingComplaint: boolean
+  updatedAt: string | null
+}
+
+export interface Recovery {
+  id: string
+  settlementId: string
+  refundId: string
+  orderId: string
+  providerId: string
+  amountCents: number
+  status: string
+  recoveredAt: string | null
+  note: string
+  createdAt: string
+}
+
 export const adminApi = {
   login: (phone: string, password: string) =>
     request<LoginResult>('/auth/login', {
@@ -302,6 +339,17 @@ export const adminApi = {
     request(`/admin/complaints/${encodeURIComponent(id)}/resolve`, { method: 'POST', body }),
   refund: (orderId: string, body: { amountCents: number; reason: string }) =>
     request(`/admin/orders/${encodeURIComponent(orderId)}/refunds`, { method: 'POST', body }),
+  aftersaleOrders: (limit = 50) =>
+    request<AftersaleOrder[]>('/admin/after-sales/aftersale-orders', { query: { limit } }),
+  resolveAftersale: (orderId: string, body: Record<string, unknown>) =>
+    request(`/admin/orders/${encodeURIComponent(orderId)}/aftersale/resolve`, {
+      method: 'POST',
+      body,
+    }),
+  recoveries: (query: Record<string, string | number> = {}) =>
+    request<Recovery[]>('/admin/recoveries', { query }),
+  recoverItem: (id: string, body: Record<string, unknown>) =>
+    request(`/admin/recoveries/${encodeURIComponent(id)}/recover`, { method: 'POST', body }),
 
   payments: (query: Record<string, string | number>) => request<Paged<Payment>>('/admin/payments', { query }),
   refunds: (query: Record<string, string | number>) => request<Paged<Refund>>('/admin/refunds', { query }),

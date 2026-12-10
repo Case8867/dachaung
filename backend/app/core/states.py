@@ -141,6 +141,7 @@ ORDER_TRANSITIONS = {
             ORDER_WAIT_SERVICE,
             ORDER_IN_SERVICE,
             ORDER_PENDING_CONFIRM,
+            ORDER_WAIT_PROVIDER,
         }
     ),
 }

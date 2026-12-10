@@ -11,7 +11,7 @@ import json
 import secrets
 from datetime import timedelta
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -284,32 +284,88 @@ def _refunded_total(db: Session, payment_id: str, lock: bool = False) -> int:
 
 
 def _refund_late_payment(db: Session, payment: pay.PaymentOrder, order: Order, reason: str) -> None:
-    refund_order(db, order, payment.amount_cents, reason)
+    refund_order_amount(db, order, payment.amount_cents, reason)
 
 
-def refund_order(
-    db: Session, order: Order, amount_cents: int, reason: str, operator_id: str = ""
-) -> Refund | None:
-    """按原支付渠道退款。
-
-    状态机：REQUESTED →（渠道确认）REFUNDED / REFUND_PENDING；失败 → REFUND_FAILED。
-    **提交申请 ≠ 退款成功**：只有渠道返回成功（mock 视为同步确认）才写 REFUNDED。
-    """
-    db.flush()  # 迟到支付等场景下 payment 状态刚改过，先落库再查
-    stmt = select(pay.PaymentOrder).where(
-        pay.PaymentOrder.order_id == order.id,
-        pay.PaymentOrder.status.in_([pay.PAYMENT_PAID, pay.PAYMENT_PARTIALLY_REFUNDED]),
+def _paid_payments(db: Session, order: Order, lock: bool = False) -> list[pay.PaymentOrder]:
+    """订单下仍有可退余额的成功支付记录（含升级差价）。"""
+    stmt = (
+        select(pay.PaymentOrder)
+        .where(
+            pay.PaymentOrder.order_id == order.id,
+            pay.PaymentOrder.status.in_(
+                (pay.PAYMENT_PAID, pay.PAYMENT_PARTIALLY_REFUNDED)
+            ),
+        )
+        .order_by(pay.PaymentOrder.created_at)
     )
-    if supports_row_locks(db):
-        # 并发退款串行化：锁住支付单后再算可退余额，避免两笔都通过校验
+    if lock and supports_row_locks(db):
         stmt = stmt.with_for_update()
-    payment = db.scalar(stmt)
-    if payment is None or amount_cents <= 0:
-        return None
-    remaining = payment.amount_cents - _refunded_total(db, payment.id, lock=True)
-    if amount_cents > remaining:
-        raise ApiError(422, "退款金额超过可退余额")
+    return list(db.scalars(stmt).all())
 
+
+def _successful_refunded(db: Session, payment_id: str) -> int:
+    rows = db.scalars(
+        select(Refund.amount_cents).where(
+            Refund.payment_id == payment_id,
+            Refund.status == pay.PAYMENT_REFUNDED,
+        )
+    ).all()
+    return sum(int(x or 0) for x in rows)
+
+
+def _sync_order_payment_status(db: Session, order: Order) -> None:
+    """根据支付单与成功退款汇总订单支付状态，不凭订单金额推断。"""
+    payments = db.scalars(
+        select(pay.PaymentOrder).where(pay.PaymentOrder.order_id == order.id)
+    ).all()
+    paid_total = sum(
+        int(p.amount_cents or 0)
+        for p in payments
+        if p.status
+        in (
+            pay.PAYMENT_PAID,
+            pay.PAYMENT_PARTIALLY_REFUNDED,
+            pay.PAYMENT_REFUND_PENDING,
+            pay.PAYMENT_REFUNDED,
+        )
+    )
+    refunded_total = int(
+        db.scalar(
+            select(func.coalesce(func.sum(Refund.amount_cents), 0)).where(
+                Refund.order_id == order.id,
+                Refund.status == pay.PAYMENT_REFUNDED,
+            )
+        )
+        or 0
+    )
+    pending_total = int(
+        db.scalar(
+            select(func.coalesce(func.sum(Refund.amount_cents), 0)).where(
+                Refund.order_id == order.id,
+                Refund.status.in_((REFUND_REQUESTED, pay.PAYMENT_REFUND_PENDING)),
+            )
+        )
+        or 0
+    )
+    if pending_total > 0 and refunded_total < paid_total:
+        order.payment_status = pay.PAYMENT_REFUND_PENDING
+    elif paid_total > 0 and refunded_total >= paid_total:
+        order.payment_status = pay.PAYMENT_REFUNDED
+    elif refunded_total > 0:
+        order.payment_status = pay.PAYMENT_PARTIALLY_REFUNDED
+    elif paid_total > 0:
+        order.payment_status = pay.PAYMENT_PAID
+
+
+def _refund_one(
+    db: Session,
+    order: Order,
+    payment: pay.PaymentOrder,
+    amount_cents: int,
+    reason: str,
+    operator_id: str,
+) -> Refund:
     refund = Refund(
         id=new_id("refund"),
         order_id=order.id,
@@ -321,17 +377,13 @@ def refund_order(
     )
     db.add(refund)
     db.flush()
-
     channel = _channel()
     try:
         result = channel.refund(payment, amount_cents)
-    except ApiError:
-        raise
     except Exception as exc:  # 渠道异常：记录失败，不改变支付状态
         refund.status = REFUND_FAILED
         refund.failure_reason = f"{type(exc).__name__}: {exc}"[:200]
-        db.commit()
-        raise ApiError(502, "退款申请失败，请稍后重试") from exc
+        return refund
 
     status = str(result.get("status") or "SUCCESS").upper()
     refund.channel_refund_no = result.get("refundNo", "")
@@ -339,23 +391,142 @@ def refund_order(
     if status != "SUCCESS":
         refund.status = pay.PAYMENT_REFUND_PENDING
         payment.status = pay.PAYMENT_REFUND_PENDING
-        order.payment_status = payment.status
         return refund
 
     refund.status = pay.PAYMENT_REFUNDED
     refund.confirmed_at = utcnow()
+    db.flush()
+    cumulative = _successful_refunded(db, payment.id)
     payment.status = (
         pay.PAYMENT_REFUNDED
-        if amount_cents >= payment.amount_cents
+        if cumulative >= payment.amount_cents
         else pay.PAYMENT_PARTIALLY_REFUNDED
     )
-    order.payment_status = payment.status
-    # 退款成功后同步重算结算账本（已出款只标记异常，不回滚）
-    db.flush()  # autoflush=False：先落库退款/支付状态，重算才能读到
+    return refund
+
+
+def refund_order_amount(
+    db: Session,
+    order: Order,
+    amount_cents: int,
+    reason: str,
+    operator_id: str = "",
+) -> dict:
+    """按订单总金额退款，自动分配到各笔成功支付（含升级差价）。
+
+    每笔退款独立记录并关联其支付单；金额以整数分计；返回退款进度汇总。
+    """
+    db.flush()  # 先落库此前对支付状态的修改，避免读到旧值
+    if amount_cents <= 0:
+        raise ApiError(422, "退款金额必须大于 0")
+    payments = _paid_payments(db, order, lock=True)
+    remaining_total = sum(
+        max(int(p.amount_cents) - _refunded_total(db, p.id, lock=True), 0)
+        for p in payments
+    )
+    if amount_cents > remaining_total:
+        raise ApiError(422, "退款金额超过可退余额")
+
+    left = amount_cents
+    refunds: list[Refund] = []
+    for payment in payments:
+        if left <= 0:
+            break
+        remaining = max(int(payment.amount_cents) - _refunded_total(db, payment.id, lock=True), 0)
+        if remaining <= 0:
+            continue
+        take = min(left, remaining)
+        refunds.append(_refund_one(db, order, payment, take, reason, operator_id))
+        left -= take
+
+    db.flush()
+    _sync_order_payment_status(db, order)
     from app.services import settlement as settlement_service
 
     settlement_service.recalculate_for_refund(db, order)
-    return refund
+    settlement_service.record_recoveries_for_refunds(db, order, refunds)
+    return _refund_summary(db, order, refunds)
+
+
+def refund_order_full(
+    db: Session, order: Order, reason: str, operator_id: str = ""
+) -> dict:
+    """退还订单全部成功支付记录的剩余可退金额（含升级差价）。"""
+    payments = _paid_payments(db, order, lock=True)
+    remaining_total = sum(
+        max(int(p.amount_cents) - _refunded_total(db, p.id, lock=True), 0)
+        for p in payments
+    )
+    if remaining_total <= 0:
+        db.flush()
+        _sync_order_payment_status(db, order)
+        return _refund_summary(db, order, [])
+    return refund_order_amount(db, order, remaining_total, reason, operator_id)
+
+
+def _refund_summary(db: Session, order: Order, refunds: list[Refund]) -> dict:
+    requested = sum(int(r.amount_cents or 0) for r in refunds)
+    refunded = sum(
+        int(r.amount_cents or 0) for r in refunds if r.status == pay.PAYMENT_REFUNDED
+    )
+    pending = sum(
+        int(r.amount_cents or 0)
+        for r in refunds
+        if r.status in (REFUND_REQUESTED, pay.PAYMENT_REFUND_PENDING)
+    )
+    failed = sum(
+        int(r.amount_cents or 0) for r in refunds if r.status == REFUND_FAILED
+    )
+    payments = db.scalars(
+        select(pay.PaymentOrder).where(pay.PaymentOrder.order_id == order.id)
+    ).all()
+    paid_total = sum(
+        int(p.amount_cents or 0)
+        for p in payments
+        if p.status
+        in (
+            pay.PAYMENT_PAID,
+            pay.PAYMENT_PARTIALLY_REFUNDED,
+            pay.PAYMENT_REFUND_PENDING,
+            pay.PAYMENT_REFUNDED,
+        )
+    )
+    refunded_total = int(
+        db.scalar(
+            select(func.coalesce(func.sum(Refund.amount_cents), 0)).where(
+                Refund.order_id == order.id,
+                Refund.status == pay.PAYMENT_REFUNDED,
+            )
+        )
+        or 0
+    )
+    fully = (
+        paid_total > 0
+        and refunded_total >= paid_total
+        and pending == 0
+        and failed == 0
+    )
+    return {
+        "orderId": order.id,
+        "refunds": refunds,
+        "requestedCents": requested,
+        "refundedCents": refunded,
+        "pendingCents": pending,
+        "failedCents": failed,
+        "paidTotalCents": paid_total,
+        "refundedTotalCents": refunded_total,
+        "fullyRefunded": fully,
+        "paymentStatus": order.payment_status,
+    }
+
+
+def refund_order(
+    db: Session, order: Order, amount_cents: int, reason: str, operator_id: str = ""
+) -> Refund | None:
+    """兼容单笔调用方：委托到按支付单分配的实现，返回第一笔退款。"""
+    summary = refund_order_amount(db, order, amount_cents, reason, operator_id)
+    refunds = summary["refunds"]
+    return refunds[0] if refunds else None
 
 
 def handle_callback(

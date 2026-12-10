@@ -55,6 +55,7 @@ from app.models.payment import (
     ProviderInvitation,
     ProviderSettlement,
     Refund,
+    SettlementRecovery,
 )
 
 __all__ = [
@@ -113,6 +114,7 @@ __all__ = [
     "FamilyPaymentRequest",
     "Refund",
     "ProviderSettlement",
+    "SettlementRecovery",
     "ProviderInvitation",
     "ProviderAssignment",
 ]

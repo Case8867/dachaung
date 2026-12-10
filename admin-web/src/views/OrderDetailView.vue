@@ -83,6 +83,7 @@
       <div class="card-block">
         <h3>支付与退款</h3>
         <el-table :data="order.payments" size="small" border>
+          <el-table-column prop="id" label="支付单号" width="180" />
           <el-table-column prop="type" label="类型" width="120" />
           <el-table-column label="金额" width="110" align="right">
             <template #default="{ row }"><span class="money">{{ money(row.amountCents) }}</span></template>
@@ -93,6 +94,7 @@
           </el-table-column>
         </el-table>
         <el-table :data="order.refunds" size="small" border class="sub-table">
+          <el-table-column prop="paymentId" label="对应支付单" width="180" />
           <el-table-column label="退款金额" width="110" align="right">
             <template #default="{ row }"><span class="money">{{ money(row.amountCents) }}</span></template>
           </el-table-column>

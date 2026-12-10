@@ -134,6 +134,39 @@ class ProviderSettlement(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+# 出款后退款的追偿状态（M7.2.6）
+RECOVERY_PENDING = "PENDING"
+RECOVERY_PARTIAL = "PARTIAL"
+RECOVERY_DONE = "RECOVERED"
+
+
+class SettlementRecovery(Base):
+    """已出款结算发生退款后的追偿台账。
+
+    不改写原结算金额与出款事实；每条退款生成一条追偿记录，
+    `(settlement_id, refund_id)` 唯一保证幂等，不重复抵扣。
+    """
+
+    __tablename__ = "settlement_recoveries"
+    __table_args__ = (
+        UniqueConstraint("settlement_id", "refund_id", name="uq_recovery_refund"),
+        Index("ix_recovery_settlement", "settlement_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(48), primary_key=True)
+    settlement_id: Mapped[str] = mapped_column(
+        String(48), ForeignKey("provider_settlements.id"), index=True
+    )
+    refund_id: Mapped[str] = mapped_column(String(48), ForeignKey("refunds.id"), index=True)
+    order_id: Mapped[str] = mapped_column(String(48), ForeignKey("orders.id"), index=True)
+    provider_id: Mapped[str] = mapped_column(String(48), default="")
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default=RECOVERY_PENDING, index=True)
+    recovered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    note: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class OrderVersion(Base):
     __tablename__ = "order_versions"
     __table_args__ = (

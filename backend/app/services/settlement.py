@@ -182,17 +182,17 @@ def recalculate_for_refund(db: Session, order: Order) -> ProviderSettlement | No
 
 
 def pause_for_dispute(db: Session, order: Order) -> None:
-    """订单进入售后/投诉：暂停未出款结算；已出款仅标记，供财务人工处理。"""
+    """订单进入售后/投诉：仅暂停未出款结算；已出款保持事实，不覆盖其状态。"""
     settlement = db.scalar(
         select(ProviderSettlement).where(ProviderSettlement.order_id == order.id)
     )
     order.settlement_status = "PAUSED_DISPUTE"
-    if settlement is not None:
+    if settlement is not None and settlement.payout_status != "PAID":
         settlement.status = "PAUSED_DISPUTE"
 
 
 def resume_after_dispute(db: Session, order: Order) -> None:
-    """投诉不成立/继续履约：恢复结算并重算，已出款保持已出款。"""
+    """投诉不成立/继续履约：恢复结算并重算；已出款绝不重置为待结算。"""
     settlement = db.scalar(
         select(ProviderSettlement).where(ProviderSettlement.order_id == order.id)
     )
@@ -201,11 +201,64 @@ def resume_after_dispute(db: Session, order: Order) -> None:
             order.settlement_status = ""
         return
     if settlement.payout_status == "PAID":
-        settlement.status = "INITIATED" if settlement.status == "PAUSED_DISPUTE" else settlement.status
-        order.settlement_status = "SETTLEMENT_INITIATED"
+        # 已出款：保留 SETTLED / REFUND_AFTER_PAYOUT 等事实状态
+        if settlement.status == "PAUSED_DISPUTE":
+            settlement.status = "INITIATED"
+        order.settlement_status = (
+            "REFUND_AFTER_PAYOUT"
+            if settlement.status == "REFUND_AFTER_PAYOUT"
+            else ("SETTLED" if settlement.status == "SETTLED" else "SETTLEMENT_INITIATED")
+        )
         return
     _, refunded_total, gross = payable_totals(db, order)
     _apply_amounts(db, order, settlement, gross, refunded_total)
+
+
+def record_recoveries_for_refunds(db: Session, order: Order, refunds) -> None:
+    """已出款结算发生退款：按陪诊师净额比例生成追偿台账（幂等，不改原账本）。"""
+    settlement = db.scalar(
+        select(ProviderSettlement).where(ProviderSettlement.order_id == order.id)
+    )
+    if settlement is None or settlement.payout_status != "PAID":
+        return
+    gross = int(settlement.gross_cents or 0)
+    net = int(settlement.net_cents or 0)
+    if gross <= 0:
+        return
+    created = False
+    for refund in refunds or []:
+        if refund.status != pay.PAYMENT_REFUNDED:
+            continue
+        clawback = int(refund.amount_cents or 0) * net // gross
+        if clawback <= 0:
+            continue
+        exists = db.scalar(
+            select(pay.SettlementRecovery.id).where(
+                pay.SettlementRecovery.settlement_id == settlement.id,
+                pay.SettlementRecovery.refund_id == refund.id,
+            )
+        )
+        if exists:
+            continue
+        item = pay.SettlementRecovery(
+            id=new_id("recover"),
+            settlement_id=settlement.id,
+            refund_id=refund.id,
+            order_id=order.id,
+            provider_id=settlement.provider_id,
+            amount_cents=clawback,
+            status=pay.RECOVERY_PENDING,
+        )
+        try:
+            with db.begin_nested():
+                db.add(item)
+                db.flush()
+            created = True
+        except IntegrityError:
+            continue
+    if created or settlement.status == "REFUND_AFTER_PAYOUT":
+        settlement.status = "REFUND_AFTER_PAYOUT"
+        order.settlement_status = "REFUND_AFTER_PAYOUT"
 
 
 def cancel_for_order(db: Session, order: Order) -> None:

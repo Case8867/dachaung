@@ -194,6 +194,8 @@ def rematch_timeouts(db: Session, now=None) -> int:
             values={
                 "cs_handoff_at": moment,
                 "settlement_status": order.settlement_status or "REMATCH_CS_HANDOFF",
+                "pre_aftersale_status": states.ORDER_WAIT_PROVIDER,
+                "aftersale_source": "rematch_timeout",
             },
         ):
             continue

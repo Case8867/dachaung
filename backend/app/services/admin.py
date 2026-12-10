@@ -29,6 +29,7 @@ from app.models import (
     ProviderReplacementRequest,
     ProviderSettlement,
     Refund,
+    SettlementRecovery,
     User,
 )
 from app.models import payment as pay
@@ -38,7 +39,11 @@ from app.models.admin_ops import (
     REPLACEMENT_PENDING,
     REPLACEMENT_REJECTED,
 )
-from app.models.fulfillment import COMPLAINT_REJECTED, COMPLAINT_RESOLVED
+from app.models.fulfillment import (
+    COMPLAINT_PENDING,
+    COMPLAINT_REJECTED,
+    COMPLAINT_RESOLVED,
+)
 from app.services import payments, settlement
 from app.services.order_state import transition
 
@@ -198,9 +203,11 @@ def get_order_detail(db: Session, viewer: User, order_id: str) -> dict:
         "refunds": [
             {
                 "id": row.id,
+                "paymentId": row.payment_id,
                 "amountCents": row.amount_cents,
                 "reason": row.reason,
                 "status": row.status,
+                "failureReason": row.failure_reason,
                 "createdAt": row.created_at.isoformat() + "Z",
             }
             for row in refunds
@@ -494,6 +501,66 @@ def cancel_pending_replacements(db: Session, order_id: str) -> int:
     return len(rows)
 
 
+def _apply_aftersale_outcome(db: Session, order: Order, outcome: str) -> None:
+    """按售后来源与真实支付/退款事实执行结案；不猜测原状态。"""
+    if order.status != states.ORDER_AFTERSALE:
+        raise ApiError(409, "订单当前不在售后状态")
+    if outcome in ("resume", "complete") and order.payment_status == pay.PAYMENT_REFUNDED:
+        raise ApiError(409, "订单已全额退款，不能恢复履约")
+    if outcome == "cancel":
+        if order.payment_status not in (pay.PAYMENT_UNPAID, pay.PAYMENT_REFUNDED):
+            raise ApiError(409, "请先完成退款再以取消结案")
+        transition(
+            db,
+            order,
+            states.ORDER_CANCELLED,
+            allowed_from=(states.ORDER_AFTERSALE,),
+            actor_role="staff",
+            values={"settlement_status": "REFUNDED"},
+        )
+        settlement.cancel_for_order(db, order)
+        return
+    if outcome == "complete":
+        existing = db.scalar(
+            select(ProviderSettlement).where(ProviderSettlement.order_id == order.id)
+        )
+        transition(
+            db,
+            order,
+            states.ORDER_COMPLETED,
+            allowed_from=(states.ORDER_AFTERSALE,),
+            actor_role="staff",
+            values={"settlement_status": "SETTLEMENT_INITIATED" if existing else ""},
+        )
+        settlement.resume_after_dispute(db, order)
+        return
+
+    pre = order.pre_aftersale_status
+    if not pre or pre in (states.ORDER_AFTERSALE, states.ORDER_CANCELLED):
+        raise ApiError(409, "缺少合法的原订单状态，不能恢复")
+    if pre not in (
+        states.ORDER_WAIT_PROVIDER,
+        states.ORDER_WAIT_SERVICE,
+        states.ORDER_IN_SERVICE,
+        states.ORDER_PENDING_CONFIRM,
+        states.ORDER_COMPLETED,
+    ):
+        raise ApiError(409, "原订单状态不合法，不能恢复")
+    values: dict = {"settlement_status": ""}
+    if pre == states.ORDER_WAIT_PROVIDER:
+        # 客服协调恢复：清掉旧的超时/重匹配标记，回到抢单池重新匹配
+        values.update({"rematch_at": None, "cs_handoff_at": None, "aftersale_source": ""})
+    transition(
+        db,
+        order,
+        pre,
+        allowed_from=(states.ORDER_AFTERSALE,),
+        actor_role="staff",
+        values=values,
+    )
+    settlement.resume_after_dispute(db, order)
+
+
 def resolve_complaint(
     db: Session, viewer: User, complaint_id: str, payload: dict
 ) -> dict:
@@ -506,51 +573,34 @@ def resolve_complaint(
     result = str(payload.get("result") or "").strip()
     if len(result) < 5:
         raise ApiError(422, "请填写处理结论")
-    order = db.get(Order, complaint.order_id)
     outcome = str(payload.get("orderOutcome") or "resume").lower()
     if outcome not in ("cancel", "complete", "resume"):
         raise ApiError(422, "orderOutcome 只能是 cancel/complete/resume")
 
-    if order is not None and order.status == states.ORDER_AFTERSALE:
-        pre = order.pre_aftersale_status or states.ORDER_COMPLETED
-        if outcome == "cancel":
-            # 取消必须已完成退款（或本就不涉款），避免"订单取消但钱没退"
-            if order.payment_status not in (pay.PAYMENT_UNPAID, pay.PAYMENT_REFUNDED):
-                raise ApiError(409, "请先完成退款再以取消结案")
-            target = states.ORDER_CANCELLED
-            unblock = "REFUNDED"
-        elif outcome == "complete":
-            target = states.ORDER_COMPLETED
-            existing = db.scalar(
-                select(ProviderSettlement).where(ProviderSettlement.order_id == order.id)
-            )
-            unblock = "SETTLEMENT_INITIATED" if existing else ""
-        else:
-            target = pre if pre != states.ORDER_AFTERSALE else states.ORDER_COMPLETED
-            unblock = ""
-            if target == states.ORDER_COMPLETED:
-                existing = db.scalar(
-                    select(ProviderSettlement).where(ProviderSettlement.order_id == order.id)
-                )
-                unblock = "SETTLEMENT_INITIATED" if existing else ""
-        if target != order.status:
-            transition(
-                db,
-                order,
-                target,
-                allowed_from=(states.ORDER_AFTERSALE,),
-                actor_role="staff",
-                values={"settlement_status": unblock},
-            )
-        if outcome == "cancel":
-            settlement.cancel_for_order(db, order)
-        else:
-            settlement.resume_after_dispute(db, order)
+    # 幂等：只有待处理投诉可处理，并发/重复提交只有一次成功
+    from sqlalchemy import update as _update
 
-    complaint.status = status
-    complaint.result = result[:500]
-    complaint.handler_id = viewer.id
-    complaint.handled_at = utcnow()
+    claimed = db.execute(
+        _update(OrderComplaint)
+        .where(
+            OrderComplaint.id == complaint.id,
+            OrderComplaint.status == COMPLAINT_PENDING,
+        )
+        .values(
+            status=status,
+            result=result[:500],
+            handler_id=viewer.id,
+            handled_at=utcnow(),
+        )
+    )
+    if claimed.rowcount != 1:
+        raise ApiError(409, "投诉已处理，请勿重复提交")
+    db.refresh(complaint)
+
+    order = db.get(Order, complaint.order_id)
+    if order is not None:
+        _apply_aftersale_outcome(db, order, outcome)
+
     write_audit(
         db,
         viewer,
@@ -558,7 +608,7 @@ def resolve_complaint(
         "complaint",
         complaint.id,
         purpose=result,
-        detail={"status": status},
+        detail={"status": status, "outcome": outcome, "orderId": complaint.order_id},
     )
     db.commit()
     return {
@@ -566,6 +616,147 @@ def resolve_complaint(
         "status": complaint.status,
         "result": complaint.result,
         "handledAt": complaint.handled_at.isoformat() + "Z",
+    }
+
+
+def resolve_aftersale(
+    db: Session, viewer: User, order_id: str, payload: dict
+) -> dict:
+    """处理没有投诉记录、但订单处于售后的情况（如重新匹配超时转客服）。"""
+    order = db.get(Order, order_id)
+    if order is None:
+        raise ApiError(404, "订单不存在")
+    if order.status != states.ORDER_AFTERSALE:
+        raise ApiError(409, "订单当前不在售后状态")
+    pending_complaint = db.scalar(
+        select(OrderComplaint.id).where(
+            OrderComplaint.order_id == order.id,
+            OrderComplaint.status == COMPLAINT_PENDING,
+        )
+    )
+    if pending_complaint:
+        raise ApiError(409, "该订单存在待处理投诉，请通过投诉处理入口处理")
+    outcome = str(payload.get("orderOutcome") or "resume").lower()
+    if outcome not in ("cancel", "complete", "resume"):
+        raise ApiError(422, "orderOutcome 只能是 cancel/complete/resume")
+    note = str(payload.get("result") or "").strip()
+    if len(note) < 5:
+        raise ApiError(422, "请填写处理结论")
+
+    _apply_aftersale_outcome(db, order, outcome)
+    write_audit(
+        db,
+        viewer,
+        "aftersale.resolve",
+        "order",
+        order.id,
+        purpose=note,
+        detail={"outcome": outcome, "source": order.aftersale_source},
+    )
+    db.commit()
+    return {
+        "orderId": order.id,
+        "status": order.status,
+        "settlementStatus": order.settlement_status,
+        "source": order.aftersale_source,
+    }
+
+
+def list_aftersale_orders(db: Session, limit: int = 50) -> list[dict]:
+    rows = db.scalars(
+        select(Order)
+        .where(Order.status == states.ORDER_AFTERSALE)
+        .order_by(Order.updated_at.desc())
+        .limit(max(1, min(limit, 200)))
+    ).all()
+    result = []
+    for order in rows:
+        pending = db.scalar(
+            select(OrderComplaint.id).where(
+                OrderComplaint.order_id == order.id,
+                OrderComplaint.status == COMPLAINT_PENDING,
+            )
+        )
+        result.append(
+            {
+                "id": order.id,
+                "patientName": order.patient_name,
+                "hospital": order.hospital,
+                "department": order.department,
+                "visitAt": order.visit_at.isoformat() + "Z" if order.visit_at else None,
+                "source": order.aftersale_source,
+                "preStatus": order.pre_aftersale_status,
+                "paymentStatus": order.payment_status,
+                "settlementStatus": order.settlement_status,
+                "refundCents": order.refund_cents,
+                "cancelStage": order.cancel_stage,
+                "hasPendingComplaint": bool(pending),
+                "updatedAt": order.updated_at.isoformat() + "Z" if order.updated_at else None,
+            }
+        )
+    return result
+
+
+def list_recoveries(db: Session, status: str = "", limit: int = 100) -> list[dict]:
+    stmt = (
+        select(SettlementRecovery)
+        .order_by(SettlementRecovery.created_at.desc())
+        .limit(max(1, min(limit, 200)))
+    )
+    if status:
+        stmt = stmt.where(SettlementRecovery.status == status)
+    rows = db.scalars(stmt).all()
+    return [
+        {
+            "id": row.id,
+            "settlementId": row.settlement_id,
+            "refundId": row.refund_id,
+            "orderId": row.order_id,
+            "providerId": row.provider_id,
+            "amountCents": row.amount_cents,
+            "status": row.status,
+            "recoveredAt": row.recovered_at.isoformat() + "Z" if row.recovered_at else None,
+            "note": row.note,
+            "createdAt": row.created_at.isoformat() + "Z",
+        }
+        for row in rows
+    ]
+
+
+def recover_item(db: Session, viewer: User, recovery_id: str, payload: dict) -> dict:
+    """登记追偿完成：幂等，已处理返回 409；只改追偿台账，不改原出款记录。"""
+    row = db.get(SettlementRecovery, recovery_id)
+    if row is None:
+        raise ApiError(404, "追偿记录不存在")
+    note = str(payload.get("note") or "").strip()[:200]
+    from sqlalchemy import update as _update
+
+    claimed = db.execute(
+        _update(SettlementRecovery)
+        .where(
+            SettlementRecovery.id == recovery_id,
+            SettlementRecovery.status.in_((pay.RECOVERY_PENDING, pay.RECOVERY_PARTIAL)),
+        )
+        .values(status=pay.RECOVERY_DONE, recovered_at=utcnow(), note=note)
+    )
+    if claimed.rowcount != 1:
+        raise ApiError(409, "该追偿记录已处理")
+    db.refresh(row)
+    write_audit(
+        db,
+        viewer,
+        "settlement.recover",
+        "settlement_recovery",
+        row.id,
+        purpose=note or "登记追偿完成",
+        detail={"amountCents": row.amount_cents},
+    )
+    db.commit()
+    return {
+        "id": row.id,
+        "status": row.status,
+        "amountCents": row.amount_cents,
+        "recoveredAt": row.recovered_at.isoformat() + "Z" if row.recovered_at else None,
     }
 
 
@@ -605,19 +796,22 @@ def manual_refund(db: Session, viewer: User, order_id: str, payload: dict) -> di
     if amount > paid - refunded:
         raise ApiError(422, "退款金额超过可退金额")
 
-    refund = payments.refund_order(db, order, amount, reason)
-    order.refund_cents = (order.refund_cents or 0) + amount
-    total_refunded = refunded + amount
-    if total_refunded >= paid and order.status == states.ORDER_AFTERSALE:
-        transition(
+    summary = payments.refund_order_amount(db, order, amount, reason, viewer.id)
+    order.refund_cents = (order.refund_cents or 0) + summary["refundedCents"]
+    if summary["failedCents"] > 0:
+        write_audit(
             db,
-            order,
-            states.ORDER_CANCELLED,
-            allowed_from=(states.ORDER_AFTERSALE,),
-            actor_role="staff",
-            values={"settlement_status": "REFUNDED"},
+            viewer,
+            "order.refund",
+            "order",
+            order.id,
+            purpose=reason,
+            result="failed",
+            detail={"amountCents": amount, "failedCents": summary["failedCents"]},
         )
-        settlement.cancel_for_order(db, order)
+        db.commit()
+        raise ApiError(502, "退款申请失败，请稍后重试")
+    # 退款只处理资金与账本；订单是否结案由售后/投诉处理入口决定，避免跳过客服结论
     write_audit(
         db,
         viewer,
@@ -625,13 +819,22 @@ def manual_refund(db: Session, viewer: User, order_id: str, payload: dict) -> di
         "order",
         order.id,
         purpose=reason,
-        detail={"amountCents": amount},
+        detail={
+            "amountCents": amount,
+            "refundedCents": summary["refundedCents"],
+            "pendingCents": summary["pendingCents"],
+            "refundIds": [r.id for r in summary["refunds"]],
+        },
     )
     db.commit()
     return {
         "orderId": order.id,
-        "refundId": refund.id if refund else "",
+        "refundIds": [r.id for r in summary["refunds"]],
         "amountCents": amount,
+        "refundedCents": summary["refundedCents"],
+        "pendingCents": summary["pendingCents"],
+        "failedCents": summary["failedCents"],
+        "fullyRefunded": summary["fullyRefunded"],
         "paymentStatus": order.payment_status,
         "settlementStatus": order.settlement_status,
     }

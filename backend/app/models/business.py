@@ -100,6 +100,10 @@ class Order(Base):
     pre_aftersale_status: Mapped[str] = mapped_column(
         String(16), default="", server_default=""
     )
+    # 进入售后的来源：complaint / rematch_timeout / cancel_request / cancel_refund_pending
+    aftersale_source: Mapped[str] = mapped_column(
+        String(24), default="", server_default=""
+    )
     # 下单时的医院坐标快照：只有正式核验 GCJ02 才有值，之后改目录不影响历史订单
     hospital_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     hospital_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)

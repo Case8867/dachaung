@@ -94,6 +94,45 @@ def post_replacement(
     return ok(admin_service.propose_replacement(db, user, order_id, payload))
 
 
+@router.get("/admin/after-sales/aftersale-orders")
+def get_aftersale_orders(
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_staff(STAFF_ADMIN, STAFF_OPERATOR, STAFF_SUPPORT)),
+) -> dict:
+    return ok(admin_service.list_aftersale_orders(db, limit))
+
+
+@router.post("/admin/orders/{order_id}/aftersale/resolve")
+def post_resolve_aftersale(
+    order_id: str,
+    payload: dict,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_staff(STAFF_ADMIN, STAFF_OPERATOR, STAFF_SUPPORT)),
+) -> dict:
+    return ok(admin_service.resolve_aftersale(db, user, order_id, payload))
+
+
+@router.get("/admin/recoveries")
+def get_recoveries(
+    status: str = Query(default="", max_length=16),
+    limit: int = Query(default=100, ge=1, le=200),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_staff(STAFF_ADMIN, STAFF_FINANCE)),
+) -> dict:
+    return ok(admin_service.list_recoveries(db, status, limit))
+
+
+@router.post("/admin/recoveries/{recovery_id}/recover")
+def post_recover(
+    recovery_id: str,
+    payload: dict,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_staff(STAFF_ADMIN, STAFF_FINANCE)),
+) -> dict:
+    return ok(admin_service.recover_item(db, user, recovery_id, payload))
+
+
 @router.get("/admin/complaints")
 def get_complaints(
     status: str = Query(default="", max_length=16),

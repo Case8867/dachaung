@@ -55,89 +55,127 @@ def cancel(db: Session, viewer: User, order_id: str, reason: str) -> Order:
         raise ApiError(404, "订单不存在")
     if order.owner_id != viewer.id:
         raise ApiError(403, "仅创建者可取消订单")
-    if order.status not in (
-        states.ORDER_WAIT_PROVIDER,
-        states.ORDER_WAIT_PAYMENT,
-        states.ORDER_WAIT_SERVICE,
-        states.ORDER_IN_SERVICE,
-    ):
-        raise ApiError(409, "当前订单状态不允许取消")
-
-    stage = _stage(db, order)
-    prev_status = order.status
-    paid = order.payment_status == pay.PAYMENT_PAID
     cancellable = (
         states.ORDER_WAIT_PROVIDER,
         states.ORDER_WAIT_PAYMENT,
         states.ORDER_WAIT_SERVICE,
         states.ORDER_IN_SERVICE,
     )
+    in_cs = order.status == states.ORDER_AFTERSALE
+    if in_cs:
+        # 只有"重新匹配超时转客服"的售后允许患者随时取消；投诉售后走客服处理
+        if order.aftersale_source != "rematch_timeout":
+            raise ApiError(409, "当前售后由投诉处理，请联系客服处理")
+    elif order.status not in cancellable:
+        raise ApiError(409, "当前订单状态不允许取消")
 
-    if not paid:
+    stage = _stage(db, order)
+    prev_status = order.status
+    paid_total, refunded_total, effective = settlement.payable_totals(db, order)
+    provider_default = (
+        order.rematch_at is not None
+        or order.late_stage >= 3
+        or order.aftersale_source == "rematch_timeout"
+    )
+    allowed = cancellable + (states.ORDER_AFTERSALE,)
+
+    if effective <= 0:
+        # 无剩余可退金额（未支付或已全额退款）：直接取消
         transition(
             db,
             order,
             states.ORDER_CANCELLED,
-            allowed_from=cancellable,
+            allowed_from=allowed,
             actor_role="user",
-            values={"settlement_status": "CANCELLED_UNPAID", "cancel_stage": stage},
+            values={
+                "settlement_status": (
+                    "REFUNDED" if paid_total > 0 else "CANCELLED_UNPAID"
+                ),
+                "cancel_stage": stage,
+                "aftersale_source": "",
+            },
         )
         add_event(db, order, "订单已取消：" + (reason or "用户取消"), "order_cancelled", viewer)
         db.commit()
         return order
 
-    # 原陪诊师违约（已进入重新匹配或迟到超 30 分钟）导致患者取消：原则上全额退款，
-    # 不受"已出发/已到达"阶段限制。
-    if order.rematch_at is not None or order.late_stage >= 3:
-        refund = payments.refund_order(db, order, order.amount_cents, reason or "陪诊师违约取消")
-        transition(
-            db,
-            order,
-            states.ORDER_CANCELLED,
-            allowed_from=cancellable,
-            actor_role="user",
-            values={
-                "refund_cents": refund.amount_cents if refund else order.amount_cents,
-                "settlement_status": "REFUNDED",
-                "cancel_stage": "PROVIDER_DEFAULT",
-            },
+    if provider_default or stage == STAGE_NOT_STARTED:
+        label = "陪诊师违约" if provider_default else "陪诊师未出发"
+        summary = payments.refund_order_full(
+            db, order, reason or label + "取消"
         )
-        add_event(
-            db,
-            order,
-            "因陪诊师违约取消订单，已全额退款",
-            "order_cancelled_provider_default",
-            viewer,
-            payload={"stage": stage, "reason": reason or ""},
+        if summary["fullyRefunded"]:
+            transition(
+                db,
+                order,
+                states.ORDER_CANCELLED,
+                allowed_from=allowed,
+                actor_role="user",
+                values={
+                    "refund_cents": summary["refundedTotalCents"],
+                    "settlement_status": "REFUNDED",
+                    "cancel_stage": "PROVIDER_DEFAULT" if provider_default else stage,
+                    "aftersale_source": "",
+                },
+            )
+            add_event(
+                db,
+                order,
+                f"因{label}取消订单，已全额退款",
+                "order_cancelled_refunded",
+                viewer,
+                payload={"stage": stage, "reason": reason or "",
+                         "refundedCents": summary["refundedTotalCents"]},
+            )
+            db.commit()
+            return order
+
+        # 退款未全部成功：保留准确进度，不虚报全额退款
+        settle_state = (
+            "REFUND_PENDING_CHANNEL"
+            if summary["pendingCents"] > 0
+            else "REFUND_PENDING_MANUAL"
         )
+        if order.status == states.ORDER_AFTERSALE:
+            order.settlement_status = settle_state
+            order.aftersale_source = "cancel_refund_pending"
+            order.cancel_stage = "PROVIDER_DEFAULT" if provider_default else stage
+            add_event(
+                db,
+                order,
+                "取消失败退：退款处理中/失败，保留售后状态",
+                "cancel_refund_incomplete",
+                viewer,
+                payload={k: summary[k] for k in
+                         ("requestedCents", "refundedCents", "pendingCents", "failedCents")},
+            )
+        else:
+            transition(
+                db,
+                order,
+                states.ORDER_AFTERSALE,
+                allowed_from=cancellable,
+                actor_role="user",
+                values={
+                    "settlement_status": settle_state,
+                    "cancel_stage": "PROVIDER_DEFAULT" if provider_default else stage,
+                    "pre_aftersale_status": prev_status,
+                    "aftersale_source": "cancel_refund_pending",
+                },
+            )
+            add_event(
+                db,
+                order,
+                "取消退款未完成，转入售后继续处理",
+                "cancel_refund_incomplete",
+                viewer,
+                payload={k: summary[k] for k in
+                         ("requestedCents", "refundedCents", "pendingCents", "failedCents")},
+            )
         db.commit()
         return order
 
-    if stage == STAGE_NOT_STARTED:
-        refund = payments.refund_order(db, order, order.amount_cents, reason or "用户取消")
-        transition(
-            db,
-            order,
-            states.ORDER_CANCELLED,
-            allowed_from=cancellable,
-            actor_role="user",
-            values={
-                "refund_cents": refund.amount_cents if refund else order.amount_cents,
-                "settlement_status": "REFUNDED",
-                "cancel_stage": stage,
-            },
-        )
-        add_event(
-            db,
-            order,
-            "陪诊师未出发，已按规则全额退款",
-            "order_cancelled",
-            viewer,
-        )
-        db.commit()
-        return order
-
-    # 已出发/已到达/服务中：补偿金额待配置，转售后由客服核定
+    # 已出发/已到达/服务中且非违约：补偿金额待配置，转售后由客服核定
     transition(
         db,
         order,
@@ -148,6 +186,7 @@ def cancel(db: Session, viewer: User, order_id: str, reason: str) -> Order:
             "settlement_status": "REFUND_PENDING_MANUAL",
             "cancel_stage": stage,
             "pre_aftersale_status": prev_status,
+            "aftersale_source": "cancel_request",
         },
     )
     add_event(
@@ -223,6 +262,7 @@ def create_complaint(db: Session, viewer: User, order_id: str, payload: dict) ->
         values={
             "pre_aftersale_status": prev_status,
             "settlement_status": "PAUSED_DISPUTE",
+            "aftersale_source": "complaint",
         },
     )
     settlement.pause_for_dispute(db, order)
