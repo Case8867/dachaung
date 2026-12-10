@@ -4,7 +4,9 @@ from pathlib import Path
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.core import permissions
+from app.core import permissions, states
+from app.core.access import family_records_access, has_active_binding
+from app.core.audit import write_audit
 from app.core.responses import ApiError
 from app.core.ratelimit import check_rate
 from app.core.security import new_id, utcnow
@@ -60,13 +62,19 @@ def resolve_patient_for_record(db: Session, viewer: User, patient_id: str = ""):
 
 def list_records(db: Session, viewer: User) -> list[MedicalRecord]:
     _require_user(viewer, "仅普通用户可访问病历资料")
-    granted_ids = db.scalars(
-        select(RecordGrant.record_id).where(
+    grants = db.scalars(
+        select(RecordGrant).where(
             RecordGrant.recipient_id == viewer.id,
             RecordGrant.revoked_at.is_(None),
             RecordGrant.expires_at > utcnow(),
         )
     ).all()
+    # 依赖家庭关系的共享必须仍存在有效绑定
+    granted_ids = [
+        grant.record_id
+        for grant in grants
+        if has_active_binding(db, viewer.id, grant.owner_id)
+    ]
     return list(
         db.scalars(
             select(MedicalRecord)
@@ -79,6 +87,27 @@ def list_records(db: Session, viewer: User) -> list[MedicalRecord]:
             .order_by(MedicalRecord.created_at.desc())
         ).all()
     )
+
+
+def list_patient_records(db: Session, viewer: User, patient_id: str) -> list[MedicalRecord]:
+    """按就诊人列出已归档资料（本人或持有效 HEALTH_VIEW 且绑定有效的家属）。"""
+    _require_user(viewer, "仅普通用户可查看健康资料")
+    from app.services.patients import resolve_patient
+
+    profile = resolve_patient(db, viewer, patient_id)
+    if not family_records_access(db, viewer, profile.id, permissions.HEALTH_VIEW):
+        raise ApiError(403, "无权查看该就诊人的健康资料")
+    rows = db.scalars(
+        select(MedicalRecord)
+        .where(MedicalRecord.patient_id == profile.id)
+        .order_by(MedicalRecord.created_at.desc())
+    ).all()
+    # 已归档：排除待确认/识别中等未确认状态；历史无状态记录视为已归档
+    return [
+        row
+        for row in rows
+        if (row.verification_status or "") not in states.UNVERIFIED_STATES
+    ]
 
 
 def create_json_record(
@@ -193,8 +222,23 @@ def get_record(db: Session, viewer: User, record_id: str) -> tuple[MedicalRecord
                 RecordGrant.expires_at > utcnow(),
             )
         )
-        if not grant:
+        allowed = bool(grant) and has_active_binding(db, viewer.id, grant.owner_id)
+        if not allowed and record.patient_id:
+            allowed = family_records_access(
+                db, viewer, record.patient_id, permissions.HEALTH_VIEW
+            )
+        if not allowed:
             raise ApiError(404, "病历资料不存在")
+    write_audit(
+        db,
+        viewer,
+        "record.view",
+        "medical_record",
+        record.id,
+        purpose="查看病历详情",
+        detail={"patientId": record.patient_id or ""},
+    )
+    db.commit()
     # 纯元数据条目（前端 JSON 建档）没有真实图片，不生成无法访问的预览链接
     if not record.content_type or record.file_size <= 0:
         return record, None

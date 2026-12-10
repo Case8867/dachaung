@@ -298,6 +298,7 @@ module.exports = {
   uploadBatchImage: (batchId, filePath) => config.mode === 'api' ? api.uploadBatchImage(batchId, filePath) : Promise.reject(new Error('敬请连接服务后上传')),
   confirmUploadBatch: (batchId, data) => config.mode === 'api' ? api.confirmUploadBatch(batchId, data) : Promise.reject(new Error('敬请连接服务后上传')),
   listPendingRecords: (patientId) => config.mode === 'api' ? api.listPendingRecords(patientId) : Promise.resolve([]),
+  patientRecords: (patientId) => config.mode === 'api' ? api.listPatientRecords(patientId) : list('records', api.listRecords),
   updateRecordMetadata: (id, data) => config.mode === 'api' ? api.updateRecordMetadata(id, data) : Promise.reject(new Error('敬请连接服务后修改')),
   mergeRecordImages: (id, imageIds) => config.mode === 'api' ? api.mergeRecordImages(id, imageIds) : Promise.reject(new Error('敬请连接服务后合并')),
   splitRecordImages: (id, imageIds) => config.mode === 'api' ? api.splitRecordImages(id, imageIds) : Promise.reject(new Error('敬请连接服务后拆分')),

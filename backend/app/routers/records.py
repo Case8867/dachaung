@@ -11,6 +11,7 @@ from app.schemas.records import CreateRecordRequest
 from app.services.records import (
     create_json_record,
     get_record,
+    list_patient_records,
     list_records,
     read_download,
     upload_record,
@@ -36,6 +37,17 @@ def read_record_file(
 @router.get("/records")
 def get_records(db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict:
     records = list_records(db, user)
+    return ok([serialize_record(record) for record in records])
+
+
+@router.get("/patients/{patient_id}/records")
+def get_patient_records(
+    patient_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict:
+    """按就诊人查看已归档资料：本人或持有效 HEALTH_VIEW 且绑定有效的家属。"""
+    records = list_patient_records(db, user, patient_id)
     return ok([serialize_record(record) for record in records])
 
 

@@ -43,7 +43,11 @@ Page({
       const profiles = (await store.listPatients()).filter(profile => profile.owned);
       const groups = await Promise.all(profiles.map(profile =>
         store.listAuthorizations(profile.id)
-          .then(rows => rows.map(row => ({ ...row, patientName: profile.name, patientId: profile.id })))
+          .then(rows => rows.map(row => {
+            const expiryText = row.expiresAt ? '有效期至 ' + String(row.expiresAt).slice(0, 10) : '长期有效';
+            const statusText = row.status === 'active' ? '生效中' : row.status === 'expired' ? '已过期' : '已撤销';
+            return { ...row, patientName: profile.name, patientId: profile.id, expiryText, statusText };
+          }))
           .catch(() => [])
       ));
       this.setData({ authPatients: profiles, authorizations: groups.reduce((all, rows) => all.concat(rows), []) });
@@ -66,7 +70,18 @@ Page({
         : await this.pick(profiles.map(item => ({ ...item, label: item.isSelf ? '本人档案' : item.name })));
       const target = await this.pick(family);
       const permission = await this.pick(PERMISSIONS);
-      await store.grantAuthorization(patient.id, { granteeUserId: target.userId, permissionCode: permission.code });
+      const expiry = await this.pick([
+        { id: 0, label: '长期有效' },
+        { id: 7, label: '7 天后到期' },
+        { id: 30, label: '30 天后到期' },
+        { id: 90, label: '90 天后到期' },
+      ]);
+      const payload = { granteeUserId: target.userId, permissionCode: permission.code };
+      if (expiry.id > 0) {
+        const local = new Date(Date.now() + expiry.id * 86400000 + 8 * 3600000);
+        payload.expiresAt = local.toISOString().slice(0, 10);
+      }
+      await store.grantAuthorization(patient.id, payload);
       wx.showToast({ title: '授权成功' });
       this.loadAuthorizations();
     } catch (error) { if (!/cancel/.test(error.errMsg || '')) ui.notify(error); }

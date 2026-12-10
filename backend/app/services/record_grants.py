@@ -10,22 +10,15 @@ from datetime import timedelta
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.core.access import has_active_binding
 from app.core.responses import ApiError
 from app.core.security import utcnow
-from app.models import Binding, MedicalRecord, RecordGrant, User
+from app.models import MedicalRecord, RecordGrant, User
 
 
 def _active_binding(db: Session, owner_id: str, recipient_id: str) -> bool:
-    return (
-        db.scalar(
-            select(Binding).where(
-                Binding.requester_id == owner_id,
-                Binding.target_id == recipient_id,
-                Binding.state == "active",
-            )
-        )
-        is not None
-    )
+    """绑定关系按双向判定（发起方向不影响同一组家庭关系）。"""
+    return has_active_binding(db, owner_id, recipient_id)
 
 
 def create_grant(db: Session, viewer: User, record_id: str, payload: dict) -> dict:

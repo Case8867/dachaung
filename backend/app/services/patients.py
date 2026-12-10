@@ -2,14 +2,15 @@
 
 import secrets
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core import permissions
+from app.core.audit import write_audit
 from app.core.responses import ApiError
 from app.core.security import utcnow
 from app.core.timeutil import parse_expiry, parse_local_date
-from app.models import FamilyAuthorization, PatientProfile, User
+from app.models import FamilyAuthorization, PatientProfile, RecordGrant, User
 from app.models.patient import AUTH_ACTIVE, AUTH_REVOKED, PROFILE_ACTIVE
 
 MAX_PROFILES_PER_OWNER = 10
@@ -86,6 +87,11 @@ def list_accessible_patients(db: Session, viewer: User) -> list[dict]:
         select(FamilyAuthorization.patient_id).where(
             FamilyAuthorization.grantee_user_id == viewer.id,
             FamilyAuthorization.status == AUTH_ACTIVE,
+            # 过期授权不得作为当前有效授权展示（访问时 active_codes 仍会再校验）
+            or_(
+                FamilyAuthorization.expires_at.is_(None),
+                FamilyAuthorization.expires_at > utcnow(),
+            ),
         )
     ).all()
     stmt = select(PatientProfile).where(
@@ -175,19 +181,35 @@ def grant(
             expires_at=parsed_expiry,
         )
         db.add(existing)
+    write_audit(
+        db,
+        viewer,
+        "auth.grant",
+        "patient",
+        profile.id,
+        purpose=code,
+        detail={"granteeUserId": grantee_id, "permissionCode": code},
+    )
     db.commit()
-    return serialize_authorization(existing, grantee)
+    return serialize_authorization(existing, grantee, profile)
 
 
-def serialize_authorization(row: FamilyAuthorization, grantee: User | None) -> dict:
+def serialize_authorization(
+    row: FamilyAuthorization, grantee: User | None, patient: PatientProfile | None = None
+) -> dict:
+    status = row.status
+    if status == AUTH_ACTIVE and row.expires_at is not None and row.expires_at <= utcnow():
+        status = "expired"
     return {
         "id": row.id,
         "patientId": row.patient_id,
+        "patientName": patient.display_name if patient else "",
         "granteeUserId": row.grantee_user_id,
         "granteeName": grantee.name if grantee else "",
         "permissionCode": row.permission_code,
         "permissionLabel": permissions.CODE_LABELS.get(row.permission_code, ""),
-        "status": row.status,
+        "status": status,
+        "rawStatus": row.status,
         "grantedAt": row.granted_at.isoformat() + "Z",
         "expiresAt": row.expires_at.isoformat() + "Z" if row.expires_at else None,
         "revokedAt": row.revoked_at.isoformat() + "Z" if row.revoked_at else None,
@@ -203,7 +225,9 @@ def list_authorizations(db: Session, viewer: User, patient_id: str) -> list[dict
     ).all()
     result = []
     for row in rows:
-        result.append(serialize_authorization(row, db.get(User, row.grantee_user_id)))
+        result.append(
+            serialize_authorization(row, db.get(User, row.grantee_user_id), profile)
+        )
     return result
 
 
@@ -214,6 +238,15 @@ def revoke(db: Session, viewer: User, patient_id: str, authorization_id: str) ->
         raise ApiError(404, "授权记录不存在")
     row.status = AUTH_REVOKED
     row.revoked_at = utcnow()
+    write_audit(
+        db,
+        viewer,
+        "auth.revoke",
+        "patient",
+        profile.id,
+        purpose=row.permission_code,
+        detail={"authorizationId": row.id, "granteeUserId": row.grantee_user_id},
+    )
     db.commit()
     return {"ok": True}
 
@@ -248,7 +281,16 @@ def ensure_binding_authorization(db: Session, owner: User, grantee: User) -> Non
     db.commit()
 
 
-def revoke_binding_authorization(db: Session, owner: User, grantee: User) -> None:
+def revoke_binding_authorization(
+    db: Session, owner: User, grantee: User, actor: User | None = None
+) -> None:
+    """解绑时撤销"这组关系"下的全部家庭授权与病历共享。
+
+    只作用于 owner 的本人档案 + 当前 grantee：
+    - 不影响该患者对其他家属的授权；
+    - 不影响该家属与其他患者的授权；
+    - 当前模型的 RecordGrant 均在有效绑定前提下创建，因此同组共享一并失效。
+    """
     profile = db.scalar(select(PatientProfile).where(PatientProfile.self_user_id == owner.id))
     if profile is None:
         return
@@ -256,11 +298,34 @@ def revoke_binding_authorization(db: Session, owner: User, grantee: User) -> Non
         select(FamilyAuthorization).where(
             FamilyAuthorization.patient_id == profile.id,
             FamilyAuthorization.grantee_user_id == grantee.id,
-            FamilyAuthorization.permission_code.in_(permissions.DEFAULT_ON_BINDING),
             FamilyAuthorization.status == AUTH_ACTIVE,
         )
     ).all()
+    codes: list[str] = []
     for row in rows:
         row.status = AUTH_REVOKED
         row.revoked_at = utcnow()
+        codes.append(row.permission_code)
+    grants = db.scalars(
+        select(RecordGrant).where(
+            RecordGrant.owner_id == owner.id,
+            RecordGrant.recipient_id == grantee.id,
+            RecordGrant.revoked_at.is_(None),
+        )
+    ).all()
+    for grant in grants:
+        grant.revoked_at = utcnow()
+    write_audit(
+        db,
+        actor or owner,
+        "auth.revoke",
+        "patient",
+        profile.id,
+        purpose="家庭解绑撤销授权",
+        detail={
+            "granteeUserId": grantee.id,
+            "permissionCodes": codes,
+            "recordGrantsRevoked": len(grants),
+        },
+    )
     db.commit()

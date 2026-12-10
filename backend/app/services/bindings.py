@@ -164,12 +164,41 @@ def _change_state(db: Session, viewer: User, binding_id: str, action: str) -> di
             raise ApiError(403, "不是绑定参与方")
         if binding.state == "pending" and binding.requester_id != viewer.id:
             raise ApiError(409, "待确认请求只能由发起方撤回")
+        if binding.state == "revoked":
+            # 幂等：重复解绑返回当前已解除状态，不重复撤销/审计
+            other_id = (
+                binding.target_id
+                if binding.requester_id == viewer.id
+                else binding.requester_id
+            )
+            other = db.get(User, other_id)
+            return {
+                "id": binding.id,
+                "direction": "outgoing" if binding.requester_id == viewer.id else "incoming",
+                "userId": other_id,
+                "name": other.name if other else "",
+                "state": binding.state,
+                "createdAt": _beijing_second(binding.created_at),
+                "updatedAt": _beijing_second(binding.updated_at),
+            }
         if binding.state not in ("pending", "active"):
             raise ApiError(409, "当前绑定不可解除")
         binding.state = "revoked"
         other_id = binding.target_id if binding.requester_id == viewer.id else binding.requester_id
 
     binding.updated_at = utcnow()
+    if action == "revoke":
+        from app.core.audit import write_audit
+
+        write_audit(
+            db,
+            viewer,
+            "binding.revoke",
+            "binding",
+            binding.id,
+            purpose="解除家庭绑定",
+            detail={"otherUserId": other_id},
+        )
     db.commit()
     other = db.get(User, other_id)
     _sync_authorization(db, binding, viewer, other, action)
@@ -202,7 +231,7 @@ def _sync_authorization(
         owner = db.get(User, binding.target_id)
         grantee = db.get(User, binding.requester_id)
         if owner and grantee:
-            revoke_binding_authorization(db, owner=owner, grantee=grantee)
+            revoke_binding_authorization(db, owner=owner, grantee=grantee, actor=actor)
 
 
 def accept_binding(db: Session, viewer: User, binding_id: str) -> dict:

@@ -134,6 +134,7 @@ module.exports = {
   confirmMeeting: (id, expectedRevision) => request('/orders/' + encodeURIComponent(id) + '/meeting/confirm', 'POST', { expectedRevision }),
   getOrderContact: (id) => request('/orders/' + encodeURIComponent(id) + '/contact'),
   listRecords: () => request('/records'),
+  listPatientRecords: (patientId) => request('/patients/' + encodeURIComponent(patientId) + '/records'),
   getRecord: (id) => request('/records/' + encodeURIComponent(id)),
   createRecord: (data) => request('/records', 'POST', data),
   createUploadBatch: (data) => request('/upload-batches', 'POST', data),

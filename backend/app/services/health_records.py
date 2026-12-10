@@ -91,6 +91,25 @@ def create_batch(db: Session, viewer: User, payload: dict) -> dict:
     return serialize_batch(db, viewer, batch, [])
 
 
+def _revalidate_order_batch(db: Session, viewer: User, batch) -> None:
+    """追加照片前复查：订单仍履约、授权仍有效、身份未变。"""
+    if batch.upload_source != "order" or not batch.order_id:
+        return
+    from app.models import Order
+
+    order = db.get(Order, batch.order_id)
+    if order is None or not order.provider_upload_consent:
+        raise ApiError(403, "患者未授权本次订单上传资料")
+    if order.status not in (
+        states.ORDER_WAIT_SERVICE,
+        states.ORDER_IN_SERVICE,
+        states.ORDER_PENDING_CONFIRM,
+    ):
+        raise ApiError(409, "订单已结束，上传权限已失效")
+    if viewer.role != "guide" or viewer.guide_id != order.guide_id:
+        raise ApiError(403, "仅接单陪诊师可上传本次就诊资料")
+
+
 def add_image(db: Session, viewer: User, batch_id: str, data: bytes) -> dict:
     batch = db.get(UploadBatch, batch_id)
     if batch is None:
@@ -99,6 +118,7 @@ def add_image(db: Session, viewer: User, batch_id: str, data: bytes) -> dict:
         raise ApiError(403, "仅上传人可继续上传")
     if batch.status in (BATCH_CONFIRMED, "ABANDONED"):
         raise ApiError(409, "该批次已提交确认，不能继续上传")
+    _revalidate_order_batch(db, viewer, batch)
     if not data:
         raise ApiError(422, "图片内容为空")
     if len(data) > MAX_FILE_SIZE:

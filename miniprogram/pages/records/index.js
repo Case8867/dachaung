@@ -14,19 +14,43 @@ Page({
   data: {
     records: [], pendingCount: 0, loading: true, error: '', demo: ui.demo, busy: false,
     visitDate: '', maxDate: '', types: TYPES,
+    patients: [], patientId: 'self', patientLabel: '本人',
   },
   onShow() {
     const date = today();
     this.setData({ maxDate: date, visitDate: this.data.visitDate || date });
+    this.initPatients();
+  },
+  async initPatients() {
+    try {
+      const list = await store.listPatients();
+      const self = list.find(item => item.isSelf) || list[0];
+      const current = list.find(item => item.id === this.data.patientId) || self;
+      this.setData({
+        patients: list,
+        patientId: current ? current.id : 'self',
+        patientLabel: current ? current.name : '本人',
+      });
+    } catch (error) { /* 保持默认本人档案 */ }
     this.refresh();
+    this.loadPending();
+  },
+  switchPatient(e) {
+    const id = e.currentTarget.dataset.id;
+    const item = (this.data.patients || []).find(row => row.id === id);
+    if (!item || id === this.data.patientId) return;
+    this.setData({ patientId: id, patientLabel: item.name });
+    this.refresh();
+    this.loadPending();
   },
   refresh() {
-    ui.load(this, 'records', store.listRecords);
+    const patientId = this.data.patientId;
+    ui.load(this, 'records', () => store.patientRecords(patientId));
     this.loadPending();
   },
   async loadPending() {
     try {
-      const pending = await store.listPendingRecords('self');
+      const pending = await store.listPendingRecords(this.data.patientId || 'self');
       this.setData({ pendingCount: pending.length });
     } catch (error) { this.setData({ pendingCount: 0 }); }
   },
@@ -55,7 +79,10 @@ Page({
     if (usable.length !== files.length) ui.notify(new Error('已跳过超过 10 MB 的图片'));
     this.setData({ busy: true });
     try {
-      const batch = await store.createUploadBatch({ uploadSource: 'album' });
+      const batch = await store.createUploadBatch({
+        uploadSource: 'album',
+        patientId: this.data.patientId || 'self',
+      });
       const images = [];
       for (const file of usable) {
         images.push(await store.uploadBatchImage(batch.id, file.tempFilePath));
