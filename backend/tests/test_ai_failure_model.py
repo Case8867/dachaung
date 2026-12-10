@@ -53,33 +53,53 @@ def failed_message(cid):
         )
 
 
-def test_openai_failure_records_configured_model(client, token, monkeypatch):
-    monkeypatch.setattr(
-        "app.services.llm.get_settings",
-        lambda: __import__("app.core.config", fromlist=["Settings"]).Settings(
-            ai_provider_mode="openai",
-            ai_base_url="https://api.invalid/v1",
-            ai_model="gpt-real-config",
-            ai_api_key="sk-secret-should-not-leak",
-            ai_max_retries=0,
-            ai_timeout=0.5,
-        ),
+def test_openai_failure_records_configured_model(client, token):
+    """真实 OpenAiCompatProvider + MockTransport：完全隔离外网，401 不触发重试。"""
+    import httpx
+
+    from app.core.config import AiRuntimeConfig
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            401, json={"error": {"message": "invalid api key"}}, request=request
+        )
+
+    cfg = AiRuntimeConfig(
+        mode="openai",
+        base_url="https://mock.invalid/v1",
+        model="gpt-real-config",
+        api_key="sk-secret-should-not-leak",
+        timeout=1.0,
+        max_retries=0,
     )
-    cid = conv_id(client, token)
-    response = client.post(
-        f"{BASE}/ai/conversations/{cid}/messages",
-        json={"content": "你好"},
-        headers=auth(token),
-    )
-    assert response.status_code in (502, 504)
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    provider = OpenAiCompatProvider(cfg, client=http_client)
+    app.dependency_overrides[get_provider] = lambda: provider
+    try:
+        cid = conv_id(client, token)
+        response = client.post(
+            f"{BASE}/ai/conversations/{cid}/messages",
+            json={"content": "你好"},
+            headers=auth(token),
+        )
+    finally:
+        app.dependency_overrides.clear()
+        http_client.close()
+
+    assert response.status_code == 502
+    assert len(seen) == 1  # 401 不重试；handler 命中证明走的是 MockTransport
+    assert str(seen[0].url) == "https://mock.invalid/v1/chat/completions"
 
     failed = failed_message(cid)
     assert failed.status == "FAILED"
     assert failed.model == "gpt-real-config"
-    assert failed.error_class in {
-        "UPSTREAM_ERROR", "UPSTREAM_TIMEOUT", "AUTHENTICATION_FAILED", "RATE_LIMITED"
-    }
+    assert failed.error_class == AUTHENTICATION_FAILED
+    assert failed.content == ""
     assert "sk-secret-should-not-leak" not in (failed.content or "")
+    assert "Bearer" not in (failed.content or "")
     assert "你好" not in (failed.content or "")
 
 
