@@ -96,6 +96,11 @@ class Order(Base):
     cs_handoff_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     cancel_stage: Mapped[str] = mapped_column(String(24), default="")
     refund_cents: Mapped[int] = mapped_column(Integer, default=0)
+    # 下单时的医院坐标快照：只有正式核验 GCJ02 才有值，之后改目录不影响历史订单
+    hospital_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    hospital_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    hospital_coordinate_system: Mapped[str] = mapped_column(String(16), default="")
+    hospital_branch_id: Mapped[str] = mapped_column(String(48), default="")
     # 历史列：M2 起金额以 amount_cents 为准，这里仅保留旧数据的元值
     budget_min: Mapped[int] = mapped_column(Integer, default=0)
     budget_max: Mapped[int] = mapped_column(Integer, default=0)

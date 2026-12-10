@@ -7,6 +7,7 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.responses import ApiError, ok
 from app.models import User
+from app.services import map_directory
 from app.services.directory import (
     booking_channels,
     get_branch,
@@ -64,6 +65,38 @@ def directory_hospitals(
         for hospital in hospitals:
             hospital.setdefault("notice", "距离为本地估算，实际院区请以医院信息为准")
     return ok(hospitals)
+
+
+@router.get("/hospitals/map")
+def hospital_map(
+    south: float = Query(..., ge=-90, le=90),
+    west: float = Query(..., ge=-180, le=180),
+    north: float = Query(..., ge=-90, le=90),
+    east: float = Query(..., ge=-180, le=180),
+    zoom: int = Query(default=14, ge=3, le=20),
+    limit: int = Query(default=100, ge=1, le=200),
+    latitude: float | None = Query(default=None),
+    longitude: float | None = Query(default=None),
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+) -> dict:
+    """当前视野内的正式医院（仅已核验 GCJ-02 坐标）。"""
+    _check_coordinate(latitude, longitude)
+    return ok(
+        map_directory.map_hospitals(
+            db, south, west, north, east, zoom, limit, latitude, longitude
+        )
+    )
+
+
+@router.get("/hospitals/{hospital_id}/location")
+def hospital_location(
+    hospital_id: str,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+) -> dict:
+    """医院主院区坐标（无已核验 GCJ-02 坐标时返回 null）。"""
+    return ok(map_directory.primary_location(db, hospital_id))
 
 
 @router.get("/hospitals/recommendations")

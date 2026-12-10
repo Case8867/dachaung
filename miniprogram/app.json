@@ -23,6 +23,7 @@
     "pages/guide-reviews/index",
     "pages/location/index",
     "pages/directory/index",
+    "pages/hospital-map/index",
     "pages/chat/index"
   ],
   "lazyCodeLoading": "requiredComponents",

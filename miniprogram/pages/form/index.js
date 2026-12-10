@@ -208,8 +208,19 @@ Page({
   },
   previous() { this.setData({ step: Math.max(this.data.step - 1, 1) }); },
   changeCity() { this.returningFromCity = true; ui.open('/pages/location/index'); },
+  openMap() { ui.open('/pages/hospital-map/index'); },
+  applyMapSelection() {
+    const picked = wx.getStorageSync('mapSelectedHospital');
+    if (!picked || !picked.id) return;
+    wx.removeStorageSync('mapSelectedHospital');
+    const item = { id: picked.id, name: picked.name, city: picked.city, address: picked.address, departments: picked.departments || [] };
+    this.invalidateAdvice();
+    this.setData({ step: 2 });
+    this.hospital({ detail: { item } });
+  },
   onShow() {
     this.hidden = false;
+    this.applyMapSelection();
     if (this.returningFromFamily) { this.returningFromFamily = false; this.refresh(); }
     if (this.returningFromCity) {
       this.returningFromCity = false;

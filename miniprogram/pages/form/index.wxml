@@ -14,6 +14,7 @@
     </view>
     <view wx:if="{{step===2}}" class="booking-section">
       <choice-field label="医院 / 院区" options="{{hospitals}}" value="{{order.hospitalId}}" bindchange="hospital" placeholder="请选择就诊医院"/>
+      <button class="link blue map-entry" bindtap="openMap">在地图上找医院<ui-icon name="arrow-right" tone="blue" size="{{18}}"/></button>
       <view wx:if="{{!hospitals.length}}" class="muted">当前城市暂无医院目录，请更换城市。</view>
       <choice-field label="就诊科室" options="{{departments}}" value="{{order.department}}" bindchange="department" placeholder="{{order.hospitalId?'请选择就诊科室':'请先选择医院'}}"/>
       <button class="department-help" bindtap="toggleAdvice" aria-expanded="{{adviceOpen}}"><image class="help-mark" src="/assets/ui/assistant.png"/><text>不知道挂哪科？AI 帮选</text><ui-icon name="{{adviceOpen?'chevron-down':'chevron-right'}}" tone="blue" size="{{18}}"/></button>

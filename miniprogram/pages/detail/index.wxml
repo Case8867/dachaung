@@ -6,6 +6,11 @@
     <view class="detail-status"><ui-icon name="{{order.statusCode==='COMPLETED'?'circle-check':order.statusCode==='CANCELLED'?'circle-alert':'calendar-days'}}" tone="green" size="{{24}}"/><text>{{order.statusLabel}}</text></view>
     <view wx:if="{{order.statusCode==='WAIT_PAYMENT'&&order.canPay}}" class="pay-banner"><view class="grow"><view class="pay-title">待支付 ¥{{order.amountText}}</view><view class="muted small">请在 {{order.payDeadlineText}} 前完成支付，超时订单将自动关闭</view></view><button class="btn pay-button" bindtap="pay" disabled="{{busy}}">去支付</button></view>
     <view class="detail-visit"><view class="title">{{order.hospital}}</view><view class="muted">{{order.department}}</view><view class="detail-date"><text>{{order.fullDate}}</text><text class="time">{{order.timeText}}</text></view></view>
+    <view wx:if="{{order.hospitalLocation}}" class="section order-map-section">
+      <view class="section-title">医院位置</view>
+      <map class="order-map" latitude="{{order.hospitalLocation.latitude}}" longitude="{{order.hospitalLocation.longitude}}" scale="15" markers="{{orderMapMarkers}}" enable-zoom="{{true}}" enable-scroll="{{true}}"></map>
+      <view class="order-map-actions"><text class="muted">地图仅供位置参考</text><button class="small-button plain blue" bindtap="openHospitalMap">在微信地图中打开</button></view>
+    </view>
     <view wx:if="{{order.guideId}}" class="contact-section"><view class="contact-person"><view class="muted">{{role==='guide'?'下单客户':'陪诊师'}}</view><view class="contact-name">{{order.contactName}}</view></view><order-contact wx:if="{{order.canCall}}" order-id="{{order.id}}" enabled="{{order.canCall}}"/><text wx:else class="muted contact-note">{{order.statusCode==='WAIT_PROVIDER'?'接单后可电话联系':'服务结束后不可电话联系'}}</text></view>
     <view class="section"><view class="section-title">陪诊信息</view>
       <view wx:if="{{order.patientName}}" class="info-row"><text class="info-label">服务对象</text><text class="info-value">{{order.patientName}}</text></view>

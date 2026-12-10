@@ -102,9 +102,10 @@ def backfill_departments(conn) -> int:
                 text(
                     "INSERT INTO hospital_branches"
                     " (id, hospital_id, name, address, city, district, latitude, longitude,"
-                    "  service_status, last_verified_at, created_at)"
+                    "  coordinate_system, coordinate_source, coordinate_verified,"
+                    "  coordinate_verified_at, service_status, last_verified_at, created_at)"
                     " VALUES (:id, :hospital_id, :name, :address, :city, '', NULL, NULL,"
-                    "  'active', NULL, CURRENT_TIMESTAMP)"
+                    "  'UNKNOWN', 'legacy_unverified', 0, NULL, 'active', NULL, CURRENT_TIMESTAMP)"
                 ),
                 {
                     "id": branch_id,

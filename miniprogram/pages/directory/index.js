@@ -4,7 +4,15 @@ const ui = require('../../utils/ui');
 Page({
   data: { tab: 'hospitals', hospitals: [], guides: [], doctors: [], selected: null, loading: true, doctorLoading: false, error: '', doctorError: '', demo: ui.demo, cityLabel: '', departmentFilter: '', doctorDepartments: [], visibleDoctors: [] },
   onLoad(options) { this.setData({ tab: options.tab === 'guides' ? 'guides' : 'hospitals' }); },
-  onShow() { this.refresh(); },
+  onShow() {
+    this.refresh();
+    const picked = wx.getStorageSync('mapSelectedHospital');
+    if (picked && picked.id) {
+      wx.removeStorageSync('mapSelectedHospital');
+      ui.open('/pages/form/index?hospitalId=' + encodeURIComponent(picked.id));
+    }
+  },
+  openMap() { ui.open('/pages/hospital-map/index'); },
   async refresh() {
     const area = location.get(), generation = (this.generation || 0) + 1; this.generation = generation;
     this.setData({ loading: true, error: '', cityLabel: area.label, selected: null, doctors: [], visibleDoctors: [], departmentFilter: '', notice: '' });

@@ -115,6 +115,18 @@ def serialize_order(order: Order, viewer: User, db: Session) -> dict:
         "actions": order_actions(db, order, viewer),
         "visitAt": beijing_string(order.visit_at),
         "createdAt": beijing_string(order.created_at, with_seconds=True),
+        "hospitalLocation": (
+            {
+                "latitude": order.hospital_latitude,
+                "longitude": order.hospital_longitude,
+                "coordinateSystem": order.hospital_coordinate_system,
+                "branchId": order.hospital_branch_id,
+            }
+            if order.hospital_latitude is not None
+            and order.hospital_longitude is not None
+            and order.hospital_coordinate_system == "GCJ02"
+            else None
+        ),
         "expectedMeetTime": beijing_string(order.expected_meet_time)
         if order.expected_meet_time
         else None,

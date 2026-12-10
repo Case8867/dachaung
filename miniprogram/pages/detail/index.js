@@ -35,10 +35,23 @@ Page({
         canUpgrade: actions.canUpgrade === true,
         canComplain: actions.canComplain === true,
         canPickup: actions.canPickup === true,
+        orderMapMarkers: order.hospitalLocation ? [{
+          id: 0, latitude: order.hospitalLocation.latitude, longitude: order.hospitalLocation.longitude,
+          width: 28, height: 34, callout: { content: order.hospital, display: 'ALWAYS', padding: 6, borderRadius: 6 },
+        }] : [],
       };
     });
   },
   accept() { this.change(() => store.acceptOrder(this.id), '接单成功'); },
+  openHospitalMap() {
+    const loc = this.data.order && this.data.order.hospitalLocation;
+    if (!loc) return;
+    wx.openLocation({
+      latitude: loc.latitude, longitude: loc.longitude, scale: 16,
+      name: this.data.order.hospital, address: this.data.order.hospital,
+      fail: () => ui.notify(new Error('暂时无法打开微信地图')),
+    });
+  },
   cancel() { wx.showModal({ title: '取消订单', content: '确定取消这笔陪诊订单吗？', success: res => { if (res.confirm) this.change(() => store.cancelOrder(this.id), '订单已取消'); } }); },
   async change(fn, title) {
     if (this.data.busy) return;

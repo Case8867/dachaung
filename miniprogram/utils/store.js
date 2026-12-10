@@ -323,6 +323,8 @@ module.exports = {
   revokeAuthorization: (patientId, authorizationId) => config.mode === 'api' ? api.revokeAuthorization(patientId, authorizationId) : Promise.reject(new Error('敬请连接服务后授权')),
   recommendHospitals: (data) => config.mode === 'api' ? api.recommendHospitals(data) : Promise.resolve([]),
   listHospitals: (location) => config.mode === 'api' ? api.listHospitals(location) : Promise.resolve(directory.hospitals.filter(h => directory.sameCity(h.city, location.city))),
+  mapHospitals: (params) => config.mode === 'api' ? api.mapHospitals(params) : Promise.resolve({ items: [], total: 0, limit: 100, truncated: false }),
+  hospitalLocation: (id) => config.mode === 'api' ? api.hospitalLocation(id) : Promise.resolve(null),
   searchDirectory: (query) => {
     const q = String(query || '').trim().toLocaleLowerCase();
     if (!q) return Promise.resolve([]);

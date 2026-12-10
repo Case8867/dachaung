@@ -212,6 +212,9 @@ def create_order(db: Session, viewer: User, payload) -> Order:
         meeting_data = None
 
     amount_cents = pricing["priceCents"]
+    from app.services import map_directory
+
+    hospital_location = map_directory.primary_location(db, hospital_id) or {}
     order = Order(
         id=new_id("order"),
         owner_id=viewer.id,
@@ -245,6 +248,11 @@ def create_order(db: Session, viewer: User, payload) -> Order:
         budget_max=amount_cents // 100,
         service_items=pricing["content"],
         notes=payload.notes or "",
+        # 下单时的医院坐标快照（仅已核验 GCJ02；否则留空）
+        hospital_latitude=hospital_location.get("latitude"),
+        hospital_longitude=hospital_location.get("longitude"),
+        hospital_coordinate_system=hospital_location.get("coordinateSystem", ""),
+        hospital_branch_id=hospital_location.get("branchId", ""),
         status=states.ORDER_WAIT_PROVIDER,
     )
     db.add(order)

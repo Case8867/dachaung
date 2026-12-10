@@ -82,6 +82,8 @@ class Settings(BaseSettings):
     amap_key: str = ""
     amap_timeout_seconds: int = 5
     amap_cache_ttl_seconds: int = 300
+    # 地图视野查询单次最多返回的医院数
+    map_marker_limit: int = 100
     # 定时备份（每日一次），目录必须与数据库数据目录分开
     backup_dir: str = ""
     backup_hour: int = 3

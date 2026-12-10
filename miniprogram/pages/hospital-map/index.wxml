@@ -1,0 +1,23 @@
+<view class="page theme-hospitals footer-space">
+  <view class="map-search">
+    <input class="map-search-input" placeholder="搜索医院名称或地址" value="{{keyword}}" bindinput="keyword" confirm-type="search" bindconfirm="search"/>
+    <button class="btn blue-button map-search-button" bindtap="search">搜索</button>
+  </view>
+  <view class="location-bar"><ui-icon name="map-pin" tone="blue" size="{{17}}"/><text>{{cityLabel||'当前城市'}}</text><text class="link blue" bindtap="locate">重新定位</text></view>
+  <view wx:if="{{denied}}" class="hint"><ui-icon name="info" size="{{16}}"/><text class="hint-copy">未获得定位权限，仍可搜索或拖动地图查看医院。</text></view>
+  <view class="map-wrap">
+    <map id="hospitalMap" class="map" latitude="{{latitude}}" longitude="{{longitude}}" scale="{{scale}}" markers="{{markers}}" show-location="{{true}}" enable-zoom="{{true}}" enable-scroll="{{true}}" bindmarkertap="markerTap" bindregionchange="regionChange"></map>
+    <button class="map-locate" bindtap="locate" aria-label="回到当前位置"><ui-icon name="map-pinned" tone="blue" size="{{22}}"/></button>
+  </view>
+  <view wx:if="{{hint}}" class="hint"><ui-icon name="info" size="{{16}}"/><text class="hint-copy">{{hint}}</text></view>
+  <view class="section-title">视野内医院</view>
+  <view wx:if="{{loading}}" class="empty">正在查找附近医院…</view>
+  <view wx:elif="{{error}}" class="error-text">{{error}}<button class="btn secondary" bindtap="loadAroundCenter">重试</button></view>
+  <view wx:elif="{{!hospitals.length}}" class="empty"><image class="state-illustration" src="/assets/ui/map-pin-blue.png"/><view class="state-title">此区域暂无已核验医院</view><view>可拖动地图或搜索其他医院；未核验坐标不会显示在地图上。</view></view>
+  <block wx:else>
+    <view wx:for="{{hospitals}}" wx:key="hospitalId" class="card map-hospital {{selectedId===item.hospitalId?'selected':''}}" bindtap="selectItem" data-id="{{item.hospitalId}}">
+      <view class="row-start"><view class="grow"><view class="card-title">{{item.name}}</view><view class="muted">{{item.address}}</view><view class="muted small">{{item.branchName}}</view></view><text wx:if="{{item.distanceText}}" class="tag blue">{{item.distanceText}}</text></view>
+      <view wx:if="{{selectedId===item.hospitalId}}" class="map-hospital-actions"><text class="link blue" bindtap="toDetail">查看详情</text><button class="btn blue-button small" bindtap="choose">选择该医院</button></view>
+    </view>
+  </block>
+</view>

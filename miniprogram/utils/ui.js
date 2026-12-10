@@ -5,6 +5,7 @@ function role() { return getApp().globalData.role; }
 const PROTECTED = [
   '/pages/orders/index', '/pages/form/index', '/pages/detail/index', '/pages/pay/index',
   '/pages/records/index', '/pages/record-detail/index', '/pages/record-pending/index',
+  '/pages/hospital-map/index',
   '/pages/medication/index', '/pages/reports/index', '/pages/reminders/index',
   '/pages/family/index', '/pages/review/index', '/pages/service/index',
   '/pages/chat/index', '/pages/square/index', '/pages/guide-profile/index',

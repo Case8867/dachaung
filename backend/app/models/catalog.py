@@ -7,7 +7,17 @@
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, String, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    JSON,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -58,6 +68,13 @@ class HospitalBranch(Base):
     district: Mapped[str] = mapped_column(String(60), default="")
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # 坐标系治理：只有 GCJ02 + verified 才允许进入地图
+    coordinate_system: Mapped[str] = mapped_column(String(16), default="UNKNOWN")
+    coordinate_source: Mapped[str] = mapped_column(String(64), default="")
+    coordinate_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    coordinate_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
     service_status: Mapped[str] = mapped_column(String(16), default=HOSPITAL_ACTIVE, index=True)
     last_verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
