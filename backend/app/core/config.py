@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     # 下载令牌有效期（秒），比签名 URL 更短且下载时二次校验
     download_token_ttl_seconds: int = 300
     # AI Provider（M7.2.8-C-2）：off / mock / openai；默认 off，不自动启用 Mock
-    ai_provider_mode: str = Field(default="off", pattern="^(off|mock|openai)$")
+    ai_provider_mode: str = Field(default="off", pattern="^(off|mock|openai|legacy)$")
     ai_base_url: str = ""
     ai_model: str = ""
     ai_api_key: str = ""
@@ -177,20 +177,32 @@ class AiRuntimeConfig:
 
 
 def resolve_ai_config(settings: Settings) -> AiRuntimeConfig:
-    """新旧配置覆盖规则（确定、可测试）：
+    """按显式模式解析配置（确定、可测试；C-3.1 取消隐式回落）：
 
-    - mode=off           → 不产生任何外部请求，其余字段可为空；
-    - mode=mock          → mock 来源标识固定；生产环境由 validator 拒绝；
-    - mode=openai        → 缺 base_url/model/api_key 任一即配置不完整（NOT_CONFIGURED）；
-    - 新字段优先：base_url 取 AI_BASE_URL，缺省回落 AI_AGENT_URL；
-                  api_key 取 AI_API_KEY，缺省回落 AI_AGENT_TOKEN；
-                  timeout 取 AI_TIMEOUT，仅当其为 0 时回落 AI_UPSTREAM_TIMEOUT；
-                  retries 取 AI_MAX_RETRIES。
+    - off    → 不产生任何外部请求，其余字段可为空；
+    - mock   → mock 来源标识固定；生产环境由 validator 拒绝；
+    - openai → 仅使用新配置 AI_BASE_URL / AI_MODEL / AI_API_KEY；
+               任一缺失即配置不完整（NOT_CONFIGURED），**不读取旧网关变量**；
+    - legacy → 仅使用旧配置 AI_AGENT_URL / AI_AGENT_TOKEN，需显式选择；
+               AI_AGENT_URL 缺失即 NOT_CONFIGURED；
+    - timeout：AI_TIMEOUT>0 优先，否则用 AI_UPSTREAM_TIMEOUT，最后默认 15s；
+    - retries：AI_MAX_RETRIES。
+
+    任何模式都不因配置缺失而自动切换到其它模式（尤其不会回落到 mock）。
     """
     mode = settings.ai_provider_mode
-    base_url = (settings.ai_base_url or settings.ai_agent_url or "").strip()
-    model = settings.ai_model.strip()
-    api_key = (settings.ai_api_key or settings.ai_agent_token or "").strip()
+    if mode == "openai":
+        base_url = settings.ai_base_url.strip()
+        model = settings.ai_model.strip()
+        api_key = settings.ai_api_key.strip()
+    elif mode == "legacy":
+        base_url = settings.ai_agent_url.strip()
+        model = settings.ai_model.strip()  # 仅作记录用途，不参与旧协议请求体
+        api_key = settings.ai_agent_token.strip()
+    else:
+        base_url = ""
+        model = ""
+        api_key = ""
     timeout = settings.ai_timeout if settings.ai_timeout > 0 else settings.ai_upstream_timeout
     if timeout <= 0:
         timeout = 15.0

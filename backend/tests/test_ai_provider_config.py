@@ -55,17 +55,28 @@ def test_new_config_wins_over_legacy():
     assert cfg.max_retries == 1
 
 
-def test_legacy_fallback():
+def test_openai_mode_never_reads_legacy_config():
     cfg = resolve_ai_config(
         make_settings(
             ai_provider_mode="openai",
-            ai_model="gpt-test",
+            ai_agent_url="https://legacy.example",
+            ai_agent_token="sk-legacy",
+        )
+    )
+    assert cfg.base_url == "" and cfg.api_key == ""  # 不隐式回落旧网关
+
+
+def test_legacy_mode_explicit():
+    cfg = resolve_ai_config(
+        make_settings(
+            ai_provider_mode="legacy",
             ai_timeout=0.0,
             ai_agent_url="https://legacy.example",
             ai_agent_token="sk-legacy",
             ai_upstream_timeout=9.0,
         )
     )
+    assert cfg.mode == "legacy"
     assert cfg.base_url == "https://legacy.example"
     assert cfg.api_key == "sk-legacy"
     assert cfg.timeout == 9.0

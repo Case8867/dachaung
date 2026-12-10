@@ -206,6 +206,81 @@ def test_get_provider_off_default(monkeypatch):
     assert isinstance(llm.get_provider(), llm.OffProvider)
 
 
+def test_get_provider_openai_with_full_config(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.llm.get_settings",
+        lambda: Settings(
+            ai_provider_mode="openai",
+            ai_base_url="https://api.example.com/v1",
+            ai_model="gpt-test",
+            ai_api_key="sk-test",
+        ),
+    )
+    provider = llm.get_provider()
+    assert isinstance(provider, llm.OpenAiCompatProvider)
+    assert provider.model == "gpt-test"
+
+
+@pytest.mark.parametrize(
+    "missing",
+    ["ai_base_url", "ai_model", "ai_api_key"],
+)
+def test_get_provider_openai_missing_config_is_not_configured(monkeypatch, missing):
+    values = dict(
+        ai_provider_mode="openai",
+        ai_base_url="https://api.example.com/v1",
+        ai_model="gpt-test",
+        ai_api_key="sk-test",
+    )
+    values[missing] = ""
+    monkeypatch.setattr("app.services.llm.get_settings", lambda v=values: Settings(**v))
+    provider = llm.get_provider()
+    assert isinstance(provider, llm.OpenAiCompatProvider)
+    with pytest.raises(llm.AiCallError) as exc:
+        provider.complete([{"role": "user", "content": "hi"}])
+    assert exc.value.code == llm.NOT_CONFIGURED
+
+
+def test_get_provider_openai_legacy_vars_do_not_fallback(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.llm.get_settings",
+        lambda: Settings(
+            ai_provider_mode="openai",
+            ai_agent_url="https://legacy.example",
+            ai_agent_token="sk-legacy",
+        ),
+    )
+    provider = llm.get_provider()
+    assert isinstance(provider, llm.OpenAiCompatProvider)
+    assert not isinstance(provider, llm.LegacyGatewayProvider)
+    with pytest.raises(llm.AiCallError) as exc:
+        provider.complete([{"role": "user", "content": "hi"}])
+    assert exc.value.code == llm.NOT_CONFIGURED
+
+
+def test_get_provider_legacy_explicit(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.llm.get_settings",
+        lambda: Settings(
+            ai_provider_mode="legacy",
+            ai_agent_url="https://legacy.example",
+            ai_agent_token="sk-legacy",
+        ),
+    )
+    assert isinstance(llm.get_provider(), llm.LegacyGatewayProvider)
+
+
+def test_get_provider_legacy_missing_config(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.llm.get_settings", lambda: Settings(ai_provider_mode="legacy")
+    )
+    provider = llm.get_provider()
+    assert isinstance(provider, llm.LegacyGatewayProvider)
+    with pytest.raises(llm.AiCallError) as exc:
+        provider.complete([{"role": "user", "content": "hi"}])
+    assert exc.value.code == llm.NOT_CONFIGURED
+
+
 # --------------------------------------------------------------------------
 # 统一入口
 # --------------------------------------------------------------------------

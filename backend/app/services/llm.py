@@ -146,8 +146,7 @@ class MockProvider(_BaseProvider):
 class LegacyGatewayProvider(_BaseProvider):
     """旧自定义网关兼容（`{messages}->{'reply'}`）。
 
-    触发条件确定可测：mode=openai 且 AI_BASE_URL 为空、AI_AGENT_URL 非空。
-    新配置 AI_BASE_URL 一旦出现即优先使用 OpenAiCompatProvider。
+    仅当显式配置 `AI_PROVIDER_MODE=legacy` 时使用；openai 模式不再隐式回落至此。
     """
 
     name = "legacy"
@@ -292,9 +291,11 @@ def get_provider() -> LLMProvider:
             return OffProvider()
         return MockProvider()
     if cfg.mode == "openai":
-        if not settings.ai_base_url and settings.ai_agent_url:
-            return LegacyGatewayProvider(cfg)
+        # C-3.1：新配置不完整时不回落旧网关，也不启用 mock；由 Provider 抛 NOT_CONFIGURED
         return OpenAiCompatProvider(cfg)
+    if cfg.mode == "legacy":
+        # 仅显式 legacy 模式使用旧网关配置
+        return LegacyGatewayProvider(cfg)
     # 模式已被 Settings 校验约束，此处仅兜底
     return OffProvider()
 
