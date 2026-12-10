@@ -10,9 +10,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core import states
-from app.core.config import get_settings
 from app.core.responses import ApiError
 from app.core.security import new_id, utcnow
+from app.core.storage import StorageError, get_storage
 from app.core.timeutil import parse_local_datetime
 from app.models import Order, OrderPickupLog, User
 from app.services.orders import add_order_event, add_order_event_record
@@ -101,10 +101,15 @@ def submit_pickup(
         if len(data) > MAX_FILE_SIZE:
             raise ApiError(413, "凭证图片超出 10 MiB 限制")
         extension = _detect_image(data)
-        target_dir = get_settings().record_storage_dir
-        target_dir.mkdir(parents=True, exist_ok=True)
         object_key = f"pickup_{new_id('rec')}.{extension}"
-        (target_dir / object_key).write_bytes(data)
+        try:
+            get_storage().put(
+                object_key,
+                data,
+                "image/jpeg" if extension == "jpeg" else "image/png",
+            )
+        except StorageError as exc:
+            raise ApiError(500, "取药凭证存储失败") from exc
         size = len(data)
         mime = "image/jpeg" if extension == "jpeg" else "image/png"
 
@@ -129,26 +134,31 @@ def submit_pickup(
         payload={"pickupAt": pickup_at, "hasReceipt": bool(object_key)},
     )
     db.commit()
-    return serialize_pickup(log)
+    return serialize_pickup(db, viewer, log)
 
 
-def serialize_pickup(log: OrderPickupLog) -> dict:
-    from app.services.records import signed_file_url
+def serialize_pickup(db: Session, viewer: User, log: OrderPickupLog) -> dict:
+    from app.services.downloads import issue_download
 
+    url = (
+        issue_download(db, viewer, "pickup", log.id, log.receipt_object_key)
+        if log.receipt_object_key
+        else None
+    )
     return {
         "id": log.id,
         "orderId": log.order_id,
         "pickupAt": log.pickup_at.isoformat() + "Z",
         "submittedAt": log.submitted_at.isoformat() + "Z",
         "hasReceipt": bool(log.receipt_object_key),
-        "receiptUrl": signed_file_url(log.receipt_object_key) if log.receipt_object_key else None,
+        "receiptUrl": url,
     }
 
 
-def list_pickups(db: Session, order: Order) -> list[dict]:
+def list_pickups(db: Session, viewer: User, order: Order) -> list[dict]:
     rows = db.scalars(
         select(OrderPickupLog)
         .where(OrderPickupLog.order_id == order.id)
         .order_by(OrderPickupLog.created_at)
     ).all()
-    return [serialize_pickup(row) for row in rows]
+    return [serialize_pickup(db, viewer, row) for row in rows]

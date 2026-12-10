@@ -1,17 +1,17 @@
 import re
-import time
 from pathlib import Path
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core import permissions
-from app.core.config import get_settings
 from app.core.responses import ApiError
 from app.core.ratelimit import check_rate
-from app.core.security import codes_match, make_record_signature, new_id, utcnow
+from app.core.security import new_id, utcnow
+from app.core.storage import StorageError, get_storage
 from app.core.timeutil import parse_local_date, today_local
 from app.models import MedicalRecord, RecordGrant, User
+from app.models.infra import RESOURCE_RECORD
 
 MAX_FILE_SIZE = 10 * 1024 * 1024
 MAX_VISIT_AGE_DAYS = 365 * 10
@@ -139,14 +139,12 @@ def upload_record(
     patient = resolve_patient_for_record(db, viewer, patient_id)
 
     extension = _detect_image(data)
-    settings = get_settings()
-    directory = settings.record_storage_dir
-    directory.mkdir(parents=True, exist_ok=True)
     storage_key = f"{new_id('rec')}.{extension}"
-    path = directory / storage_key
+    content_type = "image/jpeg" if extension == "jpeg" else "image/png"
+    storage = get_storage()
     try:
-        path.write_bytes(data)
-    except OSError as exc:
+        storage.put(storage_key, data, content_type)
+    except StorageError as exc:
         raise ApiError(500, "病历存储失败") from exc
 
     record = MedicalRecord(
@@ -158,35 +156,27 @@ def upload_record(
         patient_name=patient.display_name or viewer.name,
         record_date=parsed_date,
         storage_key=storage_key,
-        content_type="image/jpeg" if extension == "jpeg" else "image/png",
+        content_type=content_type,
         file_size=len(data),
     )
     db.add(record)
     try:
         db.commit()
     except Exception:
-        path.unlink(missing_ok=True)
+        try:
+            storage.delete(storage_key)
+        except StorageError:
+            pass
         db.rollback()
         raise
     return record
 
 
-def signed_file_url(storage_key: str) -> str:
-    """为私有存储中的文件生成短时签名地址（病历原图、取药凭证共用）。"""
-    settings = get_settings()
-    expires = int(time.time()) + settings.record_signature_ttl
-    signature = make_record_signature(
-        settings.record_signing_secret, storage_key, expires
-    )
-    base = (settings.public_base_url or "http://127.0.0.1:8000").rstrip("/")
-    return (
-        f"{base}/api/v1/records/files/{storage_key}"
-        f"?expires={expires}&signature={signature}"
-    )
+def preview_url(db: Session, viewer: User, record: MedicalRecord) -> str:
+    """签发短时效下载地址（令牌绑定用户与资料）。"""
+    from app.services.downloads import issue_download
 
-
-def signed_preview_url(record: MedicalRecord) -> str:
-    return signed_file_url(record.storage_key)
+    return issue_download(db, viewer, RESOURCE_RECORD, record.id, record.storage_key)
 
 
 def get_record(db: Session, viewer: User, record_id: str) -> tuple[MedicalRecord, str | None]:
@@ -208,33 +198,11 @@ def get_record(db: Session, viewer: User, record_id: str) -> tuple[MedicalRecord
     # 纯元数据条目（前端 JSON 建档）没有真实图片，不生成无法访问的预览链接
     if not record.content_type or record.file_size <= 0:
         return record, None
-    return record, signed_preview_url(record)
+    return record, preview_url(db, viewer, record)
 
 
-def read_signed_file(db: Session, storage_key: str, expires: int, signature: str) -> tuple[Path, str]:
-    settings = get_settings()
-    now = int(time.time())
-    if not _SAFE_KEY.fullmatch(storage_key or ""):
-        raise ApiError(403, "图片签名无效")
-    if expires <= now or expires > now + settings.record_signature_ttl + 60:
-        raise ApiError(403, "图片签名已过期")
-    expected = make_record_signature(settings.record_signing_secret, storage_key, expires)
-    if not codes_match(expected, signature or ""):
-        raise ApiError(403, "图片签名无效")
+def read_download(db: Session, storage_key: str, token: str) -> tuple[bytes, str]:
+    """下载入口：令牌 + 下载时二次授权校验，返回字节流与内容类型。"""
+    from app.services.downloads import consume_download
 
-    record = db.scalar(select(MedicalRecord).where(MedicalRecord.storage_key == storage_key))
-    content_type = record.content_type if record else ""
-    if not record:
-        # 取药凭证等履约附件与病历共用存储与签名，但没有 MedicalRecord 记录
-        from app.models import OrderPickupLog
-
-        pickup = db.scalar(
-            select(OrderPickupLog).where(OrderPickupLog.receipt_object_key == storage_key)
-        )
-        if not pickup:
-            raise ApiError(404, "图片不存在")
-        content_type = pickup.receipt_content_type or "image/jpeg"
-    path = settings.record_storage_dir / storage_key
-    if not path.is_file():
-        raise ApiError(404, "图片不存在")
-    return path, content_type
+    return consume_download(db, token, storage_key)

@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -12,7 +12,7 @@ from app.services.records import (
     create_json_record,
     get_record,
     list_records,
-    read_signed_file,
+    read_download,
     upload_record,
 )
 
@@ -22,13 +22,12 @@ router = APIRouter(tags=["records"])
 @router.get("/records/files/{storage_key}")
 def read_record_file(
     storage_key: str,
-    expires: int = Query(...),
-    signature: str = Query(...),
+    token: str = Query(default=""),
     db: Session = Depends(get_db),
-) -> FileResponse:
-    path, content_type = read_signed_file(db, storage_key, expires, signature)
-    return FileResponse(
-        path,
+) -> Response:
+    data, content_type = read_download(db, storage_key, token)
+    return Response(
+        content=data,
         media_type=content_type,
         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
     )

@@ -37,6 +37,7 @@ from app.models.catalog_pricing import (
 from app.models.patient import FamilyAuthorization, PatientProfile
 from app.models.fulfillment import OrderComplaint, OrderPickupLog
 from app.models.health import RecordExtraction, RecordImage, UploadBatch
+from app.models.infra import BackupRun, DownloadToken, JobHeartbeat, StorageMigration
 from app.models.medication import (
     DailyReport,
     MedicationItem,
@@ -85,6 +86,10 @@ __all__ = [
     "UploadBatch",
     "RecordImage",
     "RecordExtraction",
+    "DownloadToken",
+    "JobHeartbeat",
+    "BackupRun",
+    "StorageMigration",
     "MedicationPlan",
     "MedicationItem",
     "MedicationTask",

@@ -66,7 +66,7 @@ def get_pickup_logs(
     user: User = Depends(get_current_user),
 ) -> dict:
     order = _order(db, order_id, user)
-    return ok(fulfillment.list_pickups(db, order))
+    return ok(fulfillment.list_pickups(db, user, order))
 
 
 @router.post("/orders/{order_id}/complaints")

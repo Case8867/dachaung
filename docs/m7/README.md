@@ -16,8 +16,19 @@
 | [监控与告警设计方案](monitoring-alerting-design.md) | 指标、告警阈值、心跳表与落地顺序 |
 | [对象存储接入建议](object-storage-proposal.md) | S3/COS/OSS 选型、Key 规划、迁移步骤 |
 | [Playwright 自动化测试方案](playwright-plan.md) | 管理端 E2E 范围、工程结构、与小程序测试的边界 |
+| [医院与地图模块审查](hospital-map-review.md) | 医院/院区/科室现状、数据差距、AmapProvider 设计 |
+| [AI 助手技术架构](ai-assistant-architecture.md) | LLMProvider、5 个工具、权限与草稿约束 |
+| [数据迁移与兼容性](data-migration-compatibility.md) | 0010/0011 迁移、下载方式变更、存量文件迁移工具 |
 | [生产条件差距表](production-gap-matrix.md) | 功能可用 vs 生产可用的逐项差距 |
 | [分阶段实施计划](phased-plan.md) | M7.1–M7.5 的依赖、任务、验收与门禁 |
+
+## M7.2.2 已实现（生产基础设施）
+
+- 文件存储适配器 `app/core/storage.py`（local / S3 兼容，私有 ACL）；
+- 下载令牌 `services/downloads.py`：签发时校验、下载时二次校验（资料归属/家庭授权/单据参与人），撤销即时生效；
+- `/metrics`（请求计数/时延/业务异常 gauge）与 `/health/ready`（DB + 迁移）；
+- 任务心跳 `job_heartbeats`、异常巡检（退款挂起/完成未结算/支付卡住/争议超时）、每日备份任务与失败记录；
+- 存量文件迁移 `tools/migrate_records_storage.py`（校验、重试、结果表，不删除源文件）。
 
 ## 可复现的检查工具
 

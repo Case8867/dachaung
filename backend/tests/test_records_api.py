@@ -69,7 +69,7 @@ def test_record_upload_list_detail_and_signed_file(client: TestClient, tokens: d
     parsed = urlparse(url)
     query = parse_qs(parsed.query)
     assert parsed.path.startswith("/api/v1/records/files/")
-    assert query["expires"] and query["signature"]
+    assert query["token"], "下载地址应使用短时效令牌"
 
     image = client.get(parsed.path + "?" + parsed.query)
     assert image.status_code == 200, image.text
@@ -77,15 +77,11 @@ def test_record_upload_list_detail_and_signed_file(client: TestClient, tokens: d
     assert image.headers["content-type"] == "image/png"
     assert image.headers["Cache-Control"] == "no-store"
 
-    tampered = client.get(
-        parsed.path + f"?expires={query['expires'][0]}&signature=deadbeef"
-    )
-    assert tampered.status_code == 403
-
-    expired = client.get(
-        parsed.path + f"?expires=1&signature={query['signature'][0]}"
-    )
-    assert expired.status_code == 403
+    # 令牌被篡改 / 缺失 / 跨文件使用都要拒绝
+    assert client.get(parsed.path).status_code == 401
+    assert client.get(parsed.path + "?token=deadbeef").status_code == 403
+    other = client.get(parsed.path + "?token=" + query["token"][0] + "x")
+    assert other.status_code == 403
 
     other = client.get(f"/api/v1/records/{item['id']}", headers=auth(tokens["other"]))
     assert other.status_code == 404

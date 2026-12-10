@@ -49,6 +49,16 @@ class Settings(BaseSettings):
     directory_file: str = ""
     record_storage_path: str = ""
     record_signature_ttl: int = 300
+    # 文件存储：local（单机开发）| s3（生产私有对象存储）
+    storage_backend: str = Field(default="local", pattern="^(local|s3)$")
+    s3_endpoint: str = ""
+    s3_bucket: str = ""
+    s3_region: str = ""
+    s3_access_key: str = ""
+    s3_secret_key: str = ""
+    s3_use_ssl: bool = True
+    # 下载令牌有效期（秒），比签名 URL 更短且下载时二次校验
+    download_token_ttl_seconds: int = 300
     ai_agent_url: str = ""
     ai_agent_token: str = ""
     ai_upstream_timeout: float = 15.0
@@ -68,6 +78,14 @@ class Settings(BaseSettings):
     # 【待配置】普通订单无人接单转客服的等待时长；未配置时不做自动兜底
     rematch_wait_minutes: int | None = None
     job_tick_seconds: int = 30
+    # 高德地图（只存后端环境变量，禁止下发到小程序）
+    amap_key: str = ""
+    amap_timeout_seconds: int = 5
+    amap_cache_ttl_seconds: int = 300
+    # 定时备份（每日一次），目录必须与数据库数据目录分开
+    backup_dir: str = ""
+    backup_hour: int = 3
+    backup_keep_days: int = 7
 
     @property
     def directory_path(self) -> Path:
@@ -102,6 +120,10 @@ class Settings(BaseSettings):
             raise ValueError("生产环境禁止使用 console 短信通道")
         if self.payment_channel != "wechat":
             raise ValueError("生产环境必须使用微信支付通道")
+        if self.storage_backend != "s3" or not self.s3_bucket:
+            raise ValueError("生产环境必须使用 S3 兼容私有对象存储并配置 S3_BUCKET")
+        if not self.backup_dir:
+            raise ValueError("生产环境必须配置 BACKUP_DIR（且不能与数据库目录相同）")
         if not (self.wechat_pay_mch_id and self.wechat_pay_api_v3_key):
             raise ValueError("生产环境必须配置微信支付商户号与 APIv3 密钥")
         for value in (

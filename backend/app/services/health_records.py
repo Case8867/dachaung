@@ -14,15 +14,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core import permissions, states
-from app.core.config import get_settings
 from app.core.responses import ApiError
 from app.core.security import new_id, utcnow
+from app.core.storage import StorageError, get_storage
 from app.core.timeutil import parse_local_date
 from app.models import RecordImage, RecordExtraction, UploadBatch, User
 from app.models.business import MedicalRecord
 from app.models.health import BATCH_CONFIRMED, BATCH_PENDING, BATCH_UPLOADING, IMAGE_OK
+from app.models.infra import RESOURCE_IMAGE
 from app.services.patients import ensure_self_profile, resolve_patient
-from app.services.records import MAX_FILE_SIZE, _detect_image, signed_file_url
+from app.services.records import MAX_FILE_SIZE, _detect_image
 
 UNVERIFIED = states.UNVERIFIED_STATES
 RECORD_TYPES = {
@@ -87,7 +88,7 @@ def create_batch(db: Session, viewer: User, payload: dict) -> dict:
     )
     db.add(batch)
     db.commit()
-    return serialize_batch(batch, [])
+    return serialize_batch(db, viewer, batch, [])
 
 
 def add_image(db: Session, viewer: User, batch_id: str, data: bytes) -> dict:
@@ -103,17 +104,19 @@ def add_image(db: Session, viewer: User, batch_id: str, data: bytes) -> dict:
     if len(data) > MAX_FILE_SIZE:
         raise ApiError(413, "图片大小超出 10 MiB 限制")
     extension = _detect_image(data)
-    target_dir = get_settings().record_storage_dir
-    target_dir.mkdir(parents=True, exist_ok=True)
     object_key = f"{new_id('img')}.{extension}"
-    (target_dir / object_key).write_bytes(data)
+    content_type = "image/jpeg" if extension == "jpeg" else "image/png"
+    try:
+        get_storage().put(object_key, data, content_type)
+    except StorageError as exc:
+        raise ApiError(500, "照片存储失败") from exc
 
     image = RecordImage(
         id=new_id("img"),
         batch_id=batch.id,
         patient_id=batch.patient_id,
         object_key=object_key,
-        content_type="image/jpeg" if extension == "jpeg" else "image/png",
+        content_type=content_type,
         file_size=len(data),
         file_hash=hashlib.sha256(data).hexdigest(),
         page_order=batch.total_images,
@@ -124,21 +127,26 @@ def add_image(db: Session, viewer: User, batch_id: str, data: bytes) -> dict:
     batch.status = BATCH_PENDING
     batch.updated_at = utcnow()
     db.commit()
-    return serialize_image(image)
+    return serialize_image(db, viewer, image)
 
 
-def serialize_image(image: RecordImage) -> dict:
+def serialize_image(db: Session, viewer: User, image: RecordImage) -> dict:
+    from app.services.downloads import issue_download
+
+    url = issue_download(db, viewer, RESOURCE_IMAGE, image.id, image.object_key)
     return {
         "id": image.id,
         "batchId": image.batch_id,
         "recordId": image.record_id,
         "pageOrder": image.page_order,
         "qualityStatus": image.quality_status,
-        "url": signed_file_url(image.object_key),
+        "url": url,
     }
 
 
-def serialize_batch(batch: UploadBatch, images: list[RecordImage]) -> dict:
+def serialize_batch(
+    db: Session, viewer: User, batch: UploadBatch, images: list[RecordImage]
+) -> dict:
     return {
         "id": batch.id,
         "patientId": batch.patient_id,
@@ -146,7 +154,7 @@ def serialize_batch(batch: UploadBatch, images: list[RecordImage]) -> dict:
         "uploadSource": batch.upload_source,
         "orderId": batch.order_id,
         "totalImages": batch.total_images,
-        "images": [serialize_image(image) for image in images],
+        "images": [serialize_image(db, viewer, image) for image in images],
     }
 
 
@@ -263,7 +271,10 @@ def confirm_batch(db: Session, viewer: User, batch_id: str, payload: dict) -> di
     batch.status = BATCH_CONFIRMED
     batch.updated_at = utcnow()
     db.commit()
-    return {"batch": serialize_batch(batch, images), "records": [serialize_record(record) for record in created]}
+    return {
+        "batch": serialize_batch(db, viewer, batch, images),
+        "records": [serialize_record(record) for record in created],
+    }
 
 
 def _today() -> date:
@@ -297,7 +308,9 @@ def serialize_record(record: MedicalRecord) -> dict:
     }
 
 
-def images_for(db: Session, record_ids: list[str]) -> dict[str, list[dict]]:
+def images_for(
+    db: Session, viewer: User, record_ids: list[str]
+) -> dict[str, list[dict]]:
     if not record_ids:
         return {}
     rows = db.scalars(
@@ -307,7 +320,7 @@ def images_for(db: Session, record_ids: list[str]) -> dict[str, list[dict]]:
     ).all()
     result: dict[str, list[dict]] = {}
     for row in rows:
-        result.setdefault(row.record_id or "", []).append(serialize_image(row))
+        result.setdefault(row.record_id or "", []).append(serialize_image(db, viewer, row))
     return result
 
 
@@ -325,7 +338,7 @@ def list_pending(db: Session, viewer: User, patient_id: str) -> list[dict]:
         )
         .order_by(MedicalRecord.created_at.desc())
     ).all()
-    images = images_for(db, [row.id for row in rows])
+    images = images_for(db, viewer, [row.id for row in rows])
     return [{**serialize_record(row), "images": images.get(row.id, [])} for row in rows]
 
 

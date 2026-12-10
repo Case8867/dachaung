@@ -78,6 +78,8 @@ def test_tick_reports_no_work(client: TestClient):
             "generate_medication_tasks",
             "medication_reminders",
             "generate_daily_reports",
+            "inspect_anomalies",
+            "scheduled_backup",
         }
         assert all(value == 0 for value in result.values())
 

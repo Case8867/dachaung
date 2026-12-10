@@ -1,10 +1,12 @@
 import secrets
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.core import metrics
 from app.core.config import get_settings
 from app.core.database import init_db
 from app.core.responses import register_exception_handlers
@@ -29,6 +31,7 @@ from app.routers import (
     meeting,
     messages,
     orders,
+    ops,
     packages,
     patients,
     payments,
@@ -91,15 +94,33 @@ app.include_router(guide.router, prefix="/api/v1")
 app.include_router(wechat.router, prefix="/api/v1")
 app.include_router(grants.router, prefix="/api/v1")
 app.include_router(messages.router, prefix="/api/v1")
+app.include_router(ops.router, prefix="/api/v1")
 
 
 @app.middleware("http")
 async def request_id_middleware(request: Request, call_next):
     request_id = secrets.token_hex(8)
+    started = time.perf_counter()
+    status_code = 500
     try:
         response = await call_next(request)
+        status_code = response.status_code
     except Exception:
+        metrics.inc("app_errors_total")
         response = JSONResponse(status_code=500, content={"code": 500, "message": "服务内部错误"})
+    finally:
+        route = request.scope.get("route")
+        path = getattr(route, "path", request.url.path)
+        if path != "/api/v1/metrics":
+            labels = {"method": request.method, "route": path, "status": str(status_code)}
+            metrics.inc("http_requests_total", labels)
+            metrics.observe(
+                "http_request_duration_seconds",
+                time.perf_counter() - started,
+                {"method": request.method, "route": path},
+            )
+            if status_code >= 500:
+                metrics.inc("app_errors_total", {"route": path})
     response.headers["X-Request-ID"] = request_id
     return response
 

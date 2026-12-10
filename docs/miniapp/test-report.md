@@ -22,8 +22,8 @@ python tools\check-repo-hygiene.py
 
 | 套件 | 结果 |
 |---|---|
-| 后端 pytest（含 MySQL 8.4） | **150 项通过，1 项跳过** |
-| 后端 pytest（默认 SQLite） | **137 项通过，14 项跳过**（13 项 MySQL 用例 + 1 项依赖 mysqldump 的用例） |
+| 后端 pytest（含 MySQL 8.4） | **181 项通过，1 项跳过** |
+| 后端 pytest（默认 SQLite） | **168 项通过，14 项跳过**（13 项 MySQL 用例 + 1 项依赖 mysqldump 的用例） |
 | 小程序 Node 测试 | **92 项通过**，14 个 suite |
 | `tools/check-project.py` | JS/JSON **54 个文件通过** |
 | `tools/check-wxml.ps1` | WXML 结构 **24 个文件通过** |
@@ -38,6 +38,8 @@ python tools\check-repo-hygiene.py
 > 2026-12-10（M7.2）新增：`test_migration_compat.py`、`test_refund_state.py`、`test_settlement_payout.py`、`test_backup.py`、`test_data_integrity.py`、`test_startup_policy.py`、`test_mysql_integrity.py`（MySQL 门禁）。
 >
 > 2026-12-10（M7.2.1）新增：`test_mysql_concurrency.py`（7 项，真实 MySQL 8.4.3 执行）；修复并发退款超额缺陷；`test_mysql_integrity.py` 增加并发迁移互斥与迁移中断恢复用例，共 6 项。
+>
+> 2026-12-10（M7.2.2）新增：`test_storage.py`、`test_downloads_api.py`、`test_storage_migration.py`、`test_ops.py`、`test_amap.py`、`test_ai_tools.py`；迁移 0010/0011；MySQL 套件 13 项全过。
 
 ## 新增/更新的后端用例
 
