@@ -11,11 +11,13 @@ import json
 import secrets
 from datetime import timedelta
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import permissions, states
 from app.core.config import get_settings
+from app.core.database import supports_row_locks
 from app.core.responses import ApiError
 from app.core.security import new_id, utcnow
 from app.models import Order, OrderEvent, Refund, User
@@ -252,21 +254,22 @@ def _mark_paid(db: Session, payment: pay.PaymentOrder, order: Order) -> None:
         pending_request.paid_at = payment.paid_at
 
 
-def _refunded_total(db: Session, payment_id: str) -> int:
-    """已退 + 处理中的金额，用于可退余额校验（防止并发/重复退款）。"""
-    from sqlalchemy import func
+def _refunded_total(db: Session, payment_id: str, lock: bool = False) -> int:
+    """已退 + 处理中的金额，用于可退余额校验（防止并发/重复退款）。
 
-    return int(
-        db.scalar(
-            select(func.coalesce(func.sum(Refund.amount_cents), 0)).where(
-                Refund.payment_id == payment_id,
-                Refund.status.in_(
-                    (REFUND_REQUESTED, pay.PAYMENT_REFUND_PENDING, pay.PAYMENT_REFUNDED)
-                ),
-            )
-        )
-        or 0
+    MySQL REPEATABLE READ 下普通 SELECT 会读事务开始时的快照；这里在锁住支付单后
+    用 `FOR UPDATE` 读退款行，确保看到其他事务刚提交的退款，避免重复退款。
+    """
+    stmt = select(Refund).where(
+        Refund.payment_id == payment_id,
+        Refund.status.in_(
+            (REFUND_REQUESTED, pay.PAYMENT_REFUND_PENDING, pay.PAYMENT_REFUNDED)
+        ),
     )
+    if lock and supports_row_locks(db):
+        stmt = stmt.with_for_update()
+    rows = db.scalars(stmt).all()
+    return sum(int(row.amount_cents or 0) for row in rows)
 
 
 def _refund_late_payment(db: Session, payment: pay.PaymentOrder, order: Order, reason: str) -> None:
@@ -282,15 +285,17 @@ def refund_order(
     **提交申请 ≠ 退款成功**：只有渠道返回成功（mock 视为同步确认）才写 REFUNDED。
     """
     db.flush()  # 迟到支付等场景下 payment 状态刚改过，先落库再查
-    payment = db.scalar(
-        select(pay.PaymentOrder).where(
-            pay.PaymentOrder.order_id == order.id,
-            pay.PaymentOrder.status.in_([pay.PAYMENT_PAID, pay.PAYMENT_PARTIALLY_REFUNDED]),
-        )
+    stmt = select(pay.PaymentOrder).where(
+        pay.PaymentOrder.order_id == order.id,
+        pay.PaymentOrder.status.in_([pay.PAYMENT_PAID, pay.PAYMENT_PARTIALLY_REFUNDED]),
     )
+    if supports_row_locks(db):
+        # 并发退款串行化：锁住支付单后再算可退余额，避免两笔都通过校验
+        stmt = stmt.with_for_update()
+    payment = db.scalar(stmt)
     if payment is None or amount_cents <= 0:
         return None
-    remaining = payment.amount_cents - _refunded_total(db, payment.id)
+    remaining = payment.amount_cents - _refunded_total(db, payment.id, lock=True)
     if amount_cents > remaining:
         raise ApiError(422, "退款金额超过可退余额")
 
@@ -352,9 +357,13 @@ def handle_callback(db: Session, channel_name: str, payload: dict) -> dict:
     if not merchant_trade_no or not trade_no:
         raise ApiError(422, "回调缺少交易号")
 
-    payment = db.scalar(
-        select(pay.PaymentOrder).where(pay.PaymentOrder.merchant_trade_no == merchant_trade_no)
+    stmt = select(pay.PaymentOrder).where(
+        pay.PaymentOrder.merchant_trade_no == merchant_trade_no
     )
+    if supports_row_locks(db):
+        # 同一笔支付并发回调：锁住支付单，后到的事务等前一个提交后再判重
+        stmt = stmt.with_for_update()
+    payment = db.scalar(stmt)
     if payment is None:
         raise ApiError(404, "支付单不存在")
     if payment.amount_cents != amount_cents:
@@ -384,6 +393,12 @@ def handle_callback(db: Session, channel_name: str, payload: dict) -> dict:
         handled_at=utcnow(),
     )
     db.add(callback)
+    try:
+        db.flush()
+    except IntegrityError:
+        # 并发回调同时通过了上面的查重：唯一约束兜底，按重复回调处理
+        db.rollback()
+        return {"handled": True, "duplicate": True}
 
     if result_status != "SUCCESS":
         payment.status = pay.PAYMENT_PAY_FAILED
@@ -417,9 +432,21 @@ def close_expired_orders(db: Session, now=None) -> int:
             Order.pay_deadline_at <= moment,
         )
     ).all()
+    closed = 0
     for order in rows:
-        order.status = states.ORDER_CANCELLED
-        order.settlement_status = "CLOSED_UNPAID"
+        # 条件更新：与支付回调并发时，只有仍在"待支付且未付"的订单会被关闭
+        result = db.execute(
+            update(Order)
+            .where(
+                Order.id == order.id,
+                Order.status == states.ORDER_WAIT_PAYMENT,
+                Order.payment_status != pay.PAYMENT_PAID,
+            )
+            .values(status=states.ORDER_CANCELLED, settlement_status="CLOSED_UNPAID")
+        )
+        if result.rowcount != 1:
+            continue
+        closed += 1
         db.add(
             OrderEvent(
                 id=new_id("event"),
@@ -438,9 +465,9 @@ def close_expired_orders(db: Session, now=None) -> int:
         ).all()
         for request in pending:
             request.status = pay.REQUEST_EXPIRED
-    if rows:
+    if closed:
         db.commit()
-    return len(rows)
+    return closed
 
 
 def expire_family_requests(db: Session, now=None) -> int:

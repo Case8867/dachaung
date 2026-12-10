@@ -63,19 +63,31 @@ python scripts/db_restore.py --file "…\legacy-20261210-153316-pre-migrate.db" 
 - 内存数据库拒绝备份（避免"恢复了空库"）；
 - 无 `mysqldump` 时 MySQL 备份抛出明确错误（本机命中该分支）。
 
-## 4. MySQL 备份/恢复：未执行
+## 4. MySQL 备份/恢复（2026-12-10 已执行）
 
-- 本机无 `mysqldump`/`mysql` 客户端，也没有可启动的 MySQL 服务（详见 MySQL 验证报告 §5）；
-- 代码路径已实现，但**未在真实 MySQL 上验证**；
-- 上线前必须在目标 MySQL 8.4 上执行一次：
+环境：MySQL 8.4.3（端口 3307），库 `ancheng_legacy`（由 SQLite 存量迁移而来）。
 
-```bash
-mysqldump --single-transaction --routines --triggers --default-character-set=utf8mb4 \
-  -h HOST -u USER -p DB > backup.sql
-mysql -h HOST -u USER -p DB < backup.sql
+```powershell
+python scripts/db_backup.py --out ...\backups --label before-restore
+# -> ancheng_legacy-20261210-162753-before-restore.sql（81,763 字节）
+
+mysql -e "DROP DATABASE IF EXISTS ancheng_restore; CREATE DATABASE ancheng_restore ..."
+cmd /c "mysql ... ancheng_restore < ancheng_legacy-...-before-restore.sql"
 ```
 
-并核对：表数量、关键表行数、`schema_migrations`、金额汇总（`SUM(amount_cents)`）。
+恢复后核对：
+
+| 检查 | 源库 | 恢复库 |
+|---|---|---|
+| users / patient_profiles / family_authorizations | 8 / 8 / 1 | 8 / 8 / 1 |
+| orders / order_events | 3 / 8 | 3 / 8 |
+| medical_records / record_images | 3 / 0 | 3 / 0 |
+| payment_orders / refunds / settlements | 0 / 0 / 0 | 0 / 0 / 0 |
+| `SUM(orders.amount_cents)` | 75,000 | 75,000 |
+| `schema_migrations` | 9 | 9 |
+| 完整性检查 | 0 硬问题 | 0 硬问题 |
+
+`mysqldump` 使用 `--single-transaction --routines --triggers --default-character-set=utf8mb4`；恢复使用官方 `mysql` 客户端。
 
 ## 5. 恢复流程建议（生产）
 

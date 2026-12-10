@@ -8,8 +8,14 @@
 | [微信支付资金模式选择说明](wechat-pay-fund-flow-decision.md) | 三本账、真实资金流、四种模式对比、待业务确认的 6 个问题 |
 | [MySQL 迁移风险报告](mysql-migration-risk.md) | M7.1 的静态检查与风险（部分问题已在 M7.2 修复，见下） |
 | [MySQL 迁移验证报告](mysql-migration-verification.md) | M7.2：修复后静态检查通过、SQLite 真实演练、MySQL 未执行的原因与 CI 方案 |
+| [MySQL 8.4 真实验证报告](mysql-8.4-verification.md) | M7.2.1：MySQL 8.4.3 上 13 项验证的执行命令与结果 |
+| [并发与交易一致性报告](concurrency-consistency-report.md) | M7.2.1：7 个并发场景、发现的退款竞态与修复 |
 | [数据库修复记录](database-fix-record.md) | v0001/v0002/v0004/0009、迁移 CLI、退款与结算状态、任务进程的改动与回滚 |
-| [备份恢复演练报告](backup-restore-drill.md) | 真实备份→破坏→恢复过程与结果；MySQL 部分未执行 |
+| [备份恢复演练报告](backup-restore-drill.md) | SQLite 与 MySQL 8.4 的备份→破坏→恢复过程 |
+| [生产基础设施差距报告](production-infrastructure-gap.md) | 文件存储、日志、监控、安全，按 P0/P1/P2 分类 |
+| [监控与告警设计方案](monitoring-alerting-design.md) | 指标、告警阈值、心跳表与落地顺序 |
+| [对象存储接入建议](object-storage-proposal.md) | S3/COS/OSS 选型、Key 规划、迁移步骤 |
+| [Playwright 自动化测试方案](playwright-plan.md) | 管理端 E2E 范围、工程结构、与小程序测试的边界 |
 | [生产条件差距表](production-gap-matrix.md) | 功能可用 vs 生产可用的逐项差距 |
 | [分阶段实施计划](phased-plan.md) | M7.1–M7.5 的依赖、任务、验收与门禁 |
 

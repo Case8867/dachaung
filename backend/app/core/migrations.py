@@ -89,11 +89,12 @@ def applied_ids(conn: Connection) -> set[str]:
     return {row[0] for row in rows}
 
 
-def apply_pending(
-    engine: Engine, migrations: Sequence[Migration] | None = None
+MIGRATION_LOCK_NAME = "ancheng_schema_migrations"
+
+
+def _apply_pending(
+    engine: Engine, pending: Sequence[Migration]
 ) -> list[str]:
-    """按注册顺序应用未执行的迁移，返回本次真正执行的 id 列表。"""
-    pending = list(migrations if migrations is not None else MIGRATIONS)
     applied: list[str] = []
     with engine.begin() as conn:
         done = applied_ids(conn)
@@ -119,6 +120,37 @@ def apply_pending(
             raise
         applied.append(item.id)
     return applied
+
+
+def apply_pending(
+    engine: Engine, migrations: Sequence[Migration] | None = None
+) -> list[str]:
+    """按注册顺序应用未执行的迁移，返回本次真正执行的 id 列表。
+
+    MySQL 下用 `GET_LOCK` 串行化并发迁移（两个发布进程同时跑时只有一个能改结构）；
+    第二个进程拿到锁后会重新读取 `schema_migrations`，跳过已完成的迁移。
+    """
+    pending = list(migrations if migrations is not None else MIGRATIONS)
+    if engine.dialect.name != "mysql":
+        return _apply_pending(engine, pending)
+
+    with engine.connect() as lock_conn:
+        acquired = bool(
+            lock_conn.execute(
+                text("SELECT GET_LOCK(:name, 60)"), {"name": MIGRATION_LOCK_NAME}
+            ).scalar()
+        )
+        if not acquired:
+            raise RuntimeError("另一个迁移进程正在执行，请稍后重试")
+        try:
+            return _apply_pending(engine, pending)
+        finally:
+            try:
+                lock_conn.execute(
+                    text("SELECT RELEASE_LOCK(:name)"), {"name": MIGRATION_LOCK_NAME}
+                )
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def pending_ids(engine: Engine, migrations: Iterable[Migration] | None = None) -> list[str]:

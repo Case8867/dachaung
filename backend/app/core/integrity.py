@@ -45,7 +45,7 @@ CHECKS: tuple[tuple[str, str], ...] = (
     (
         "refunds.exceed_payment",
         "SELECT r.payment_id FROM refunds r JOIN payment_orders p ON p.id = r.payment_id"
-        " GROUP BY r.payment_id HAVING SUM(r.amount_cents) > p.amount_cents",
+        " GROUP BY r.payment_id, p.amount_cents HAVING SUM(r.amount_cents) > p.amount_cents",
     ),
     (
         "settlements.gross_mismatch",

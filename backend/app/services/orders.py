@@ -512,8 +512,15 @@ def auto_confirm_completions(db: Session, now=None) -> int:
         )
         if submitted is None or submitted > deadline:
             continue
-        order.status = states.ORDER_COMPLETED
-        order.completed_at = moment
+        # 条件更新：用户同时点"确认完成"时，只有一个事务能完成订单
+        result = db.execute(
+            update(Order)
+            .where(Order.id == order.id, Order.status == states.ORDER_PENDING_CONFIRM)
+            .values(status=states.ORDER_COMPLETED, completed_at=moment, updated_at=moment)
+        )
+        if result.rowcount != 1:
+            continue
+        db.refresh(order)
         settlement.settle_on_completion(db, order)
         add_order_event(
             db,

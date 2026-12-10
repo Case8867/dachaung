@@ -44,6 +44,19 @@ def get_db() -> Generator:
         db.close()
 
 
+def supports_row_locks(db) -> bool:
+    """MySQL/PostgreSQL 支持 SELECT ... FOR UPDATE；SQLite 不支持也不必要。"""
+    bind = db.get_bind()
+    return getattr(bind.dialect, "name", "") in ("mysql", "postgresql")
+
+
+def get_locked(db, model, pk: str):
+    """按主键取行并加排他锁（并发支付/退款/结算时串行化）。"""
+    if supports_row_locks(db):
+        return db.get(model, pk, with_for_update=True)
+    return db.get(model, pk)
+
+
 def make_engine(url: str) -> Engine:
     """按 URL 造引擎，供迁移 CLI 与 MySQL 测试使用（不污染全局 engine）。"""
     kwargs: dict = {}

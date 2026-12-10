@@ -1,9 +1,12 @@
-# 改动验证记录 · 2026-12-08（M0–M6，2026-12-10 更新至 M7.2）
+# 改动验证记录 · 2026-12-08（M0–M6，2026-12-10 更新至 M7.2.1）
 
 ## 运行方式
 
 ```powershell
 cd backend
+.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
+# MySQL 用例（需要真实实例，见 docs/m7/mysql-8.4-verification.md）
+$env:MYSQL_TEST_URL='mysql+pymysql://root:@127.0.0.1:3307/ancheng_verify?charset=utf8mb4'
 .\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
 
 cd ..
@@ -19,19 +22,22 @@ python tools\check-repo-hygiene.py
 
 | 套件 | 结果 |
 |---|---|
-| 后端 pytest | **137 项通过，5 项跳过**（MySQL 用例，需 `MYSQL_TEST_URL`） |
+| 后端 pytest（含 MySQL 8.4） | **150 项通过，1 项跳过** |
+| 后端 pytest（默认 SQLite） | **137 项通过，14 项跳过**（13 项 MySQL 用例 + 1 项依赖 mysqldump 的用例） |
 | 小程序 Node 测试 | **92 项通过**，14 个 suite |
 | `tools/check-project.py` | JS/JSON **54 个文件通过** |
 | `tools/check-wxml.ps1` | WXML 结构 **24 个文件通过** |
 | `tools/mysql-compat-check.py` | 52 张表 / 9 个迁移，**0 个硬错误** |
-| `tools/check-data-integrity.py` | 演练库 0 个硬问题，1 条历史订单警告 |
-| `tools/check-repo-hygiene.py` | 648 个跟踪文件通过 |
+| `tools/check-data-integrity.py` | MySQL 迁移库 0 个硬问题，1 条历史订单警告 |
+| `tools/check-repo-hygiene.py` | 跟踪文件通过（提交后 668+） |
 
 > 管理端（`admin-web/`）另有 22 项 vitest、`vue-tsc` 与 `vite build`，见 [docs/admin/test-report.md](../admin/test-report.md)。
 >
 > 2026-12-10 修复：`test_medication_api.py` 用 `utcnow().replace(hour=…)` 构造"今天"，在北京时间 00:00–08:00 会算成前一天导致偶发失败；已改为按 `today_local()` 构造本地时间。业务代码本来就是按本地日期计算，无需改动。
 >
 > 2026-12-10（M7.2）新增：`test_migration_compat.py`、`test_refund_state.py`、`test_settlement_payout.py`、`test_backup.py`、`test_data_integrity.py`、`test_startup_policy.py`、`test_mysql_integrity.py`（MySQL 门禁）。
+>
+> 2026-12-10（M7.2.1）新增：`test_mysql_concurrency.py`（7 项，真实 MySQL 8.4.3 执行）；修复并发退款超额缺陷；`test_mysql_integrity.py` 增加并发迁移互斥与迁移中断恢复用例，共 6 项。
 
 ## 新增/更新的后端用例
 

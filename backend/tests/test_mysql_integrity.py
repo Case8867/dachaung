@@ -8,12 +8,14 @@
 """
 
 import os
+import threading
 
 import pytest
 from sqlalchemy import inspect, text
+from sqlalchemy.engine import make_url
 
 from app.core.database import make_engine
-from app.core.migrations import apply_pending, migration_status
+from app.core.migrations import Migration, apply_pending, migration_status
 from app.models import Base
 
 MYSQL_URL = os.environ.get("MYSQL_TEST_URL", "").strip()
@@ -124,3 +126,91 @@ def test_core_relations_have_foreign_keys(mysql_engine):
     assert any(set(item["column_names"]) == {"order_id"} for item in unique), (
         "一个订单只能有一条结算记录"
     )
+
+
+def _recreate_database(name: str) -> str:
+    """用 root 连接重建一个独立库，返回它的 SQLAlchemy URL。"""
+    url = make_url(MYSQL_URL)
+    admin = make_engine(str(url.set(database="mysql").render_as_string(hide_password=False)))
+    with admin.begin() as conn:
+        conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+        conn.execute(
+            text(f"CREATE DATABASE {name} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci")
+        )
+    admin.dispose()
+    return str(url.set(database=name).render_as_string(hide_password=False))
+
+
+def test_concurrent_migration_only_runs_once():
+    """两个发布进程同时迁移：锁串行化，第二个跳过已完成的迁移。"""
+    target = _recreate_database("ancheng_mig_lock")
+    engine = make_engine(target)
+    barrier = threading.Barrier(2)
+    results: list[list[str]] = []
+    errors: list[str] = []
+
+    def worker():
+        barrier.wait()
+        try:
+            from app import migrations as _registered  # noqa: F401
+
+            results.append(apply_pending(engine))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{type(exc).__name__}: {exc}")
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert not errors, errors
+    applied = [item for batch in results for item in batch]
+    assert len(applied) == len(set(applied)), f"同一迁移被执行两次：{applied}"
+    with engine.begin() as conn:
+        count = conn.execute(text("SELECT COUNT(*) FROM schema_migrations")).scalar()
+    assert count == len(applied)
+    engine.dispose()
+
+
+def test_interrupted_migration_records_failure_and_resumes():
+    target = _recreate_database("ancheng_mig_resume")
+    engine = make_engine(target)
+
+    def good(conn) -> None:
+        conn.execute(text("CREATE TABLE t_good (id INT PRIMARY KEY)"))
+
+    def broken(conn) -> None:
+        conn.execute(text("SELECT * FROM missing_table_for_test"))
+
+    def fixed(conn) -> None:
+        conn.execute(text("CREATE TABLE t_broken (id INT PRIMARY KEY)"))
+
+    with pytest.raises(Exception):
+        apply_pending(
+            engine,
+            [Migration("9001_good", "good", good), Migration("9002_broken", "broken", broken)],
+        )
+
+    with engine.begin() as conn:
+        done = {row[0] for row in conn.execute(text("SELECT id FROM schema_migrations"))}
+        failures = conn.execute(
+            text("SELECT migration_id, error FROM migration_failures")
+        ).fetchall()
+    assert "9001_good" in done
+    assert "9002_broken" not in done
+    assert failures and failures[0][0] == "9002_broken"
+
+    # 修复后重跑：只补失败的迁移，不重复执行已成功的
+    applied = apply_pending(
+        engine, [Migration("9001_good", "good", good), Migration("9002_broken", "fixed", fixed)]
+    )
+    assert applied == ["9002_broken"]
+    with engine.begin() as conn:
+        tables = {
+            row[0]
+            for row in conn.execute(text("SHOW TABLES"))
+            if row[0] in ("t_good", "t_broken")
+        }
+    assert tables == {"t_good", "t_broken"}
+    engine.dispose()

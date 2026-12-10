@@ -5,8 +5,10 @@
 """
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import states
 from app.core.security import new_id, utcnow
 from app.models import Order, ProviderSettlement
 from app.models.payment import PAYMENT_PAID
@@ -19,6 +21,12 @@ def settle_on_completion(db: Session, order: Order) -> ProviderSettlement | None
     )
     if existing is not None:
         return existing
+    # 争议/售后订单不得生成或继续结算（投诉期间的任务 tick 会走到这里）
+    if order.status == states.ORDER_AFTERSALE or (order.settlement_status or "").startswith(
+        "PAUSED"
+    ):
+        order.settlement_status = order.settlement_status or "SETTLEMENT_BLOCKED"
+        return None
     if order.payment_status != PAYMENT_PAID or not order.guide_id:
         order.settlement_status = "SETTLEMENT_BLOCKED"
         return None
@@ -42,7 +50,15 @@ def settle_on_completion(db: Session, order: Order) -> ProviderSettlement | None
         payout_status="UNPAID",
         initiated_at=utcnow(),
     )
-    db.add(settlement)
+    try:
+        # 唯一约束 order_id 兜底：并发结算时只保留一条
+        with db.begin_nested():
+            db.add(settlement)
+            db.flush()
+    except IntegrityError:
+        return db.scalar(
+            select(ProviderSettlement).where(ProviderSettlement.order_id == order.id)
+        )
     order.settlement_status = "SETTLEMENT_INITIATED"
     return settlement
 
