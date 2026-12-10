@@ -7,7 +7,7 @@
 
 from sqlalchemy import text
 
-from app.core.migrations import has_table, migration
+from app.core.migrations import has_index, has_table, migration
 
 CREATE_CONVERSATIONS = (
     "CREATE TABLE IF NOT EXISTS ai_conversations ("
@@ -52,11 +52,11 @@ CREATE_CONV_PATIENT_INDEX = "CREATE INDEX ix_conv_patient ON ai_conversations (p
 CREATE_MSG_INDEX = "CREATE INDEX ix_ai_msg_conv ON ai_messages (conversation_id, created_at)"
 
 
-def _create_index(conn, sql: str) -> None:
-    try:
-        conn.execute(text(sql))
-    except Exception:  # noqa: BLE001 - 索引已存在时忽略，保证重复执行幂等
-        pass
+def _create_index(conn, table: str, index_name: str, sql: str) -> None:
+    """建索引：仅在"索引已存在"时跳过，其余异常必须上抛，避免索引缺失仍标记成功。"""
+    if has_index(conn, table, index_name):
+        return
+    conn.execute(text(sql))
 
 
 @migration("0015_ai_conversations", "AI 会话与消息表")
@@ -65,6 +65,6 @@ def add_ai_conversations(conn) -> None:
         conn.execute(text(CREATE_CONVERSATIONS))
     if not has_table(conn, "ai_messages"):
         conn.execute(text(CREATE_MESSAGES))
-    _create_index(conn, CREATE_CONV_INDEX)
-    _create_index(conn, CREATE_CONV_PATIENT_INDEX)
-    _create_index(conn, CREATE_MSG_INDEX)
+    _create_index(conn, "ai_conversations", "ix_conv_user_status", CREATE_CONV_INDEX)
+    _create_index(conn, "ai_conversations", "ix_conv_patient", CREATE_CONV_PATIENT_INDEX)
+    _create_index(conn, "ai_messages", "ix_ai_msg_conv", CREATE_MSG_INDEX)

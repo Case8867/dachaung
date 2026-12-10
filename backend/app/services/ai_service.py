@@ -72,6 +72,17 @@ def _scope_patient(db: Session, viewer: User, patient_ref: str) -> PatientProfil
     raise ApiError(403, "AI 会话暂仅支持本人及本人代建的档案")
 
 
+def _patient_accessible(db: Session, viewer: User, patient_id: str) -> bool:
+    """非抛异常的患者范围判定，供列表过滤使用。"""
+    if not patient_id:
+        return False
+    try:
+        _scope_patient(db, viewer, patient_id)
+        return True
+    except ApiError:
+        return False
+
+
 def _conversation_for(
     db: Session, viewer: User, conversation_id: str, *, allow_archived: bool = False
 ) -> AiConversation:
@@ -164,7 +175,12 @@ def list_conversations(db: Session, viewer: User, status: str = CONV_ACTIVE, lim
         .order_by(AiConversation.last_message_at.desc(), AiConversation.created_at.desc())
         .limit(size)
     ).all()
-    return [serialize_conversation(row) for row in rows]
+    # 列表返回前重新校验患者范围：档案失效/不再属于允许范围的不返回
+    result: list[dict] = []
+    for row in rows:
+        if _patient_accessible(db, viewer, row.patient_id):
+            result.append(serialize_conversation(row))
+    return result
 
 
 def get_conversation(db: Session, viewer: User, conversation_id: str) -> dict:
@@ -325,10 +341,21 @@ def send_message(
         # 服务端补一个幂等键，保证唯一键不会因空串冲突
         client_message_id = "cli_" + secrets.token_hex(9)
 
-    # 同一会话同时只允许一条消息在生成（MySQL 走具名锁，SQLite 单进程放行）
+    # 同一会话同时只允许一条消息在生成（MySQL 走具名锁，SQLite 进程内互斥）
     with locks.named_lock("ai_conv_" + conversation.id, timeout_seconds=1) as acquired:
         if not acquired:
             raise ApiError(409, "上一条消息仍在生成中，请稍后再试")
+
+        # 锁内再次校验幂等：锁外查询只是快速返回优化，不能作为唯一依据。
+        # 并发下两个请求都通过了锁外检查时，先拿到锁的会落库，后拿到锁的在这里命中已存在。
+        existing = db.scalar(
+            select(AiMessage).where(
+                AiMessage.conversation_id == conversation.id,
+                AiMessage.client_message_id == client_message_id,
+            )
+        )
+        if existing is not None:
+            return _replay(db, conversation, existing)
 
         check_rate(db, viewer.id, "ai_message", 10)
 
