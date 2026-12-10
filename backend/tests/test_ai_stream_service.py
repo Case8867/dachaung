@@ -217,12 +217,18 @@ def test_stream_concurrent_distinct_messages_keep_pairing(client, token):
 
     provider = StreamProvider(("A", "B"))
     cid = conv_id(client, token)
+    with SL() as db:
+        user_id = db.scalar(
+            select(UserSession.user_id).where(
+                UserSession.token_digest == __import__("app.core.security", fromlist=["digest_token"]).digest_token(token)
+            )
+        )
     errors = []
 
     def worker(i):
         try:
             with SL() as db:
-                user = db.get(User, "usr_c4")
+                user = db.get(User, user_id)
                 conv = db.get(AiConversation, cid)
                 payload = SimpleNamespace(
                     content=f"问题{i}", client_message_id=f"sse-c{i}", use_context=False
