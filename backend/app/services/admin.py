@@ -34,7 +34,7 @@ from app.models import (
 from app.models import payment as pay
 from app.models.admin_ops import REPLACEMENT_CONFIRMED, REPLACEMENT_PENDING, REPLACEMENT_REJECTED
 from app.models.fulfillment import COMPLAINT_REJECTED, COMPLAINT_RESOLVED
-from app.services import payments
+from app.services import payments, settlement
 from app.services.order_state import transition
 
 SETTLEMENT_STATUSES = ("INITIATED", "SETTLED", "CANCELLED")
@@ -524,6 +524,10 @@ def resolve_complaint(
                 actor_role="staff",
                 values={"settlement_status": unblock},
             )
+        if outcome == "cancel":
+            settlement.cancel_for_order(db, order)
+        else:
+            settlement.resume_after_dispute(db, order)
 
     complaint.status = status
     complaint.result = result[:500]
@@ -576,7 +580,8 @@ def manual_refund(db: Session, viewer: User, order_id: str, payload: dict) -> di
     ) or 0
     refunded = db.scalar(
         select(func.coalesce(func.sum(pay.Refund.amount_cents), 0)).where(
-            pay.Refund.order_id == order.id
+            pay.Refund.order_id == order.id,
+            pay.Refund.status == pay.PAYMENT_REFUNDED,
         )
     ) or 0
     if amount > paid - refunded:
@@ -585,20 +590,16 @@ def manual_refund(db: Session, viewer: User, order_id: str, payload: dict) -> di
     refund = payments.refund_order(db, order, amount, reason)
     order.refund_cents = (order.refund_cents or 0) + amount
     total_refunded = refunded + amount
-    if total_refunded >= paid:
-        if order.status == states.ORDER_AFTERSALE:
-            transition(
-                db,
-                order,
-                states.ORDER_CANCELLED,
-                allowed_from=(states.ORDER_AFTERSALE,),
-                actor_role="staff",
-                values={"settlement_status": "REFUNDED"},
-            )
-        else:
-            order.settlement_status = "REFUNDED"
-    else:
-        order.settlement_status = "PARTIALLY_REFUNDED"
+    if total_refunded >= paid and order.status == states.ORDER_AFTERSALE:
+        transition(
+            db,
+            order,
+            states.ORDER_CANCELLED,
+            allowed_from=(states.ORDER_AFTERSALE,),
+            actor_role="staff",
+            values={"settlement_status": "REFUNDED"},
+        )
+        settlement.cancel_for_order(db, order)
     write_audit(
         db,
         viewer,
@@ -639,6 +640,8 @@ def record_payout(db: Session, viewer: User, settlement_id: str, payload: dict) 
         raise ApiError(409, "该结算已登记出款，不能重复登记")
     if row.status == "CANCELLED":
         raise ApiError(409, "已取消的结算不能登记出款")
+    if row.status in ("PAUSED_DISPUTE", "REFUND_AFTER_PAYOUT"):
+        raise ApiError(409, "该结算存在争议或出款后退款异常，不能登记出款")
     order = _settlement_order(db, row)
     if _is_disputed(order):
         raise ApiError(409, "争议订单不能登记出款")
@@ -682,6 +685,8 @@ def update_settlement(db: Session, viewer: User, settlement_id: str, payload: di
             raise ApiError(409, "尚未登记实际出款，不能标记已结算")
         if _is_disputed(order):
             raise ApiError(409, "争议订单不能结算")
+        if row.status == "REFUND_AFTER_PAYOUT":
+            raise ApiError(409, "出款后发生退款，需财务异常处理，不能标记已结算")
     if status == "CANCELLED" and row.payout_status == "PAID":
         raise ApiError(409, "已登记出款的结算不能取消")
     row.status = status

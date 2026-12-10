@@ -350,6 +350,11 @@ def refund_order(
         else pay.PAYMENT_PARTIALLY_REFUNDED
     )
     order.payment_status = payment.status
+    # 退款成功后同步重算结算账本（已出款只标记异常，不回滚）
+    db.flush()  # autoflush=False：先落库退款/支付状态，重算才能读到
+    from app.services import settlement as settlement_service
+
+    settlement_service.recalculate_for_refund(db, order)
     return refund
 
 

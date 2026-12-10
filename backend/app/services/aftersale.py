@@ -16,7 +16,7 @@ from app.core.security import new_id, utcnow
 from app.models import Order, OrderComplaint, OrderEvent, User
 from app.models import payment as pay
 from app.models.fulfillment import COMPLAINT_PENDING
-from app.services import payments
+from app.services import payments, settlement
 from app.services.order_state import transition
 
 STAGE_NOT_STARTED = "PROVIDER_NOT_DEPARTED"
@@ -198,6 +198,7 @@ def create_complaint(db: Session, viewer: User, order_id: str, payload: dict) ->
             "settlement_status": "PAUSED_DISPUTE",
         },
     )
+    settlement.pause_for_dispute(db, order)
     add_event(
         db,
         order,
