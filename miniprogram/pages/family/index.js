@@ -5,6 +5,7 @@ const PERMISSIONS = [
   { code: 'FAMILY_ORDER_CREATE', label: '代为预约' },
   { code: 'FAMILY_ORDER_PAY', label: '订单费用代付' },
   { code: 'FAMILY_HEALTH_VIEW', label: '健康信息查看' },
+  { code: 'FAMILY_AI_PROFILE_READ', label: 'AI 健康资料读取' },
   { code: 'FAMILY_DAILY_REPORT', label: '健康日报订阅' },
   { code: 'FAMILY_RECORD_MANAGE', label: '健康档案管理' },
   { code: 'FAMILY_MEDICATION_MANAGE', label: '用药计划管理' },
