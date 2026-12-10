@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import json
 import secrets
 import time
 
@@ -28,6 +29,7 @@ from app.models.ai import (
     MSG_ASSISTANT,
     MSG_COMPLETED,
     MSG_FAILED,
+    MSG_INTERRUPTED,
     MSG_USER,
 )
 from app.models.patient import PROFILE_ACTIVE
@@ -39,6 +41,7 @@ from app.services.llm import (
     complete_once,
     error_http,
     normalize_error,
+    stream_once,
 )
 from app.services.patients import resolve_patient
 
@@ -478,3 +481,187 @@ def send_message(
         "replayed": False,
         "model": model_name,
     }
+
+
+# --------------------------------------------------------------------------
+# 流式消息（M7.2.8-C-4）
+# --------------------------------------------------------------------------
+
+
+def _validate_stream_request(db: Session, viewer: User, conversation_id: str, payload):
+    """流式与非流式共用同一套权限/内容/幂等校验。"""
+    conversation = _conversation_for(db, viewer, conversation_id)
+    content = (payload.content or "").strip()
+    if not content:
+        raise ApiError(422, "消息内容不能为空")
+    if utf16_length(content) > MAX_USER_CHARS:
+        raise ApiError(422, "消息内容不能超过 1000 字")
+    if bool(getattr(payload, "use_context", False)):
+        require_ai_profile_read(db, viewer, conversation.patient_id)
+    client_message_id = (payload.client_message_id or "").strip()[:64]
+    if not client_message_id:
+        client_message_id = "cli_" + secrets.token_hex(9)
+    return conversation, content, client_message_id
+
+
+def stream_message_events(
+    db: Session, viewer: User, conversation_id: str, payload, provider: LLMProvider
+):
+    """SSE 事件生成器：meta/start/delta/done/error。
+
+    保留 A/B 全部权限、幂等、服务端多轮上下文；断连时把未完成回复落 INTERRUPTED，
+    绝不把半截回复标记为 COMPLETED。
+    """
+    conversation, content, client_message_id = _validate_stream_request(
+        db, viewer, conversation_id, payload
+    )
+
+    # 锁外快速幂等
+    existing = db.scalar(
+        select(AiMessage).where(
+            AiMessage.conversation_id == conversation.id,
+            AiMessage.client_message_id == client_message_id,
+        )
+    )
+    if existing is not None:
+        replay = _replay(db, conversation, existing)
+        yield {"type": "meta", "replayed": True, "model": replay["model"]}
+        yield {"type": "done", "replay": replay}
+        return
+
+    with locks.named_lock("ai_conv_" + conversation.id, timeout_seconds=1) as acquired:
+        if not acquired:
+            raise ApiError(409, "上一条消息仍在生成中，请稍后再试")
+
+        # 锁内二次幂等
+        existing = db.scalar(
+            select(AiMessage).where(
+                AiMessage.conversation_id == conversation.id,
+                AiMessage.client_message_id == client_message_id,
+            )
+        )
+        if existing is not None:
+            replay = _replay(db, conversation, existing)
+            yield {"type": "meta", "replayed": True, "model": replay["model"]}
+            yield {"type": "done", "replay": replay}
+            return
+
+        check_rate(db, viewer.id, "ai_message", 10)
+
+        moment = utcnow()
+        user_message = AiMessage(
+            id=_new_id("aimsg"),
+            conversation_id=conversation.id,
+            role=MSG_USER,
+            content=content,
+            status=MSG_COMPLETED,
+            client_message_id=client_message_id,
+            used_context=False,
+            created_at=moment,
+        )
+        db.add(user_message)
+        if not conversation.title:
+            conversation.title = content[:40]
+        conversation.last_message_at = moment
+        conversation.updated_at = moment
+        db.commit()
+
+        history = _history_for_upstream(db, conversation.id)
+        if not history or history[-1]["role"] != MSG_USER:
+            history.append({"role": MSG_USER, "content": content})
+        upstream = [{"role": "system", "content": SYSTEM_PROMPT}, *history[-MAX_CONTEXT_MESSAGES:]]
+        model_name = _safe_model_name(provider)
+
+        # 助手消息先以 PENDING 落库，保证断连时也能定位到未完成记录
+        assistant = AiMessage(
+            id=_new_id("aimsg"),
+            conversation_id=conversation.id,
+            role=MSG_ASSISTANT,
+            content="",
+            status="PENDING",
+            client_message_id="srv_" + _new_id("m"),
+            used_context=False,
+            model=model_name,
+            created_at=utcnow(),
+        )
+        db.add(assistant)
+        db.commit()
+
+        yield {
+            "type": "meta",
+            "conversationId": conversation.id,
+            "userMessage": serialize_message(user_message),
+            "assistantMessageId": assistant.id,
+            "model": model_name,
+            "replayed": False,
+        }
+        yield {"type": "start", "assistantMessageId": assistant.id}
+
+        started = time.monotonic()
+        parts: list[str] = []
+        final_status = None
+        try:
+            for event in stream_once(upstream, provider=provider):
+                piece = event.get("content") if isinstance(event, dict) else ""
+                if not isinstance(piece, str) or not piece:
+                    continue
+                parts.append(piece)
+                yield {"type": "delta", "content": piece}
+
+            reply = "".join(parts).strip()
+            duration_ms = int((time.monotonic() - started) * 1000)
+            if not reply or utf16_length(reply) > MAX_REPLY_CHARS:
+                code = EMPTY_REPLY if not reply else "INVALID_RESPONSE"
+                assistant.status = MSG_FAILED
+                assistant.error_class = code
+                assistant.duration_ms = duration_ms
+                db.commit()
+                status, message = error_http(code)
+                final_status = MSG_FAILED
+                yield {"type": "error", "errorClass": code, "status": status, "message": message}
+                return
+
+            assistant.content = reply
+            assistant.status = MSG_COMPLETED
+            assistant.duration_ms = duration_ms
+            assistant.created_at = utcnow()
+            conversation.last_message_at = assistant.created_at
+            conversation.updated_at = assistant.created_at
+            db.commit()
+            final_status = MSG_COMPLETED
+            yield {
+                "type": "done",
+                "assistantMessage": serialize_message(assistant),
+                "model": model_name,
+                "durationMs": duration_ms,
+            }
+        except GeneratorExit:
+            # 客户端断连：保留已生成片段，但不标记 COMPLETED
+            assistant.content = "".join(parts)
+            assistant.status = MSG_INTERRUPTED
+            assistant.duration_ms = int((time.monotonic() - started) * 1000)
+            db.commit()
+            final_status = MSG_INTERRUPTED
+            raise
+        except Exception as exc:  # noqa: BLE001 - 统一转成结构化错误事件
+            normalized = normalize_error(exc)
+            status, message = error_http(normalized.code)
+            assistant.content = "".join(parts)
+            assistant.status = MSG_FAILED
+            assistant.error_class = normalized.code
+            assistant.duration_ms = int((time.monotonic() - started) * 1000)
+            db.commit()
+            final_status = MSG_FAILED
+            yield {
+                "type": "error",
+                "errorClass": normalized.code,
+                "status": status,
+                "message": message,
+            }
+        finally:
+            if final_status is None and assistant.status == "PENDING":
+                # 兜底：任何未走到终态的情况都不留 PENDING、不误标 COMPLETED
+                assistant.content = "".join(parts)
+                assistant.status = MSG_INTERRUPTED
+                assistant.duration_ms = int((time.monotonic() - started) * 1000)
+                db.commit()

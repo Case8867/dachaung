@@ -4,7 +4,10 @@
 A 阶段不提供健康上下文，`contextReason` 恒为 `NOT_ENABLED`。
 """
 
-from fastapi import APIRouter, Depends, Query
+import json
+
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -66,6 +69,38 @@ def post_message(
     provider=Depends(get_provider),
 ) -> dict:
     return ok(ai_service.send_message(db, user, conversation_id, payload, provider))
+
+
+@router.post("/ai/conversations/{conversation_id}/messages/stream")
+def post_message_stream(
+    conversation_id: str,
+    payload: SendMessageRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    provider=Depends(get_provider),
+):
+    """SSE 流式发消息：meta/start/delta/done/error 事件（M7.2.8-C-4）。"""
+    # 权限/内容校验必须在响应开始前完成，否则 SSE 流已启动无法回 403/422
+    ai_service._validate_stream_request(db, user, conversation_id, payload)
+    events = ai_service.stream_message_events(db, user, conversation_id, payload, provider)
+
+    def generate():
+        for event in events:
+            if not isinstance(event, dict):
+                continue
+            event_type = event.get("type", "message")
+            # 紧凑 JSON，避免换行污染 SSE 帧
+            yield f"event: {event_type}\ndata: {json.dumps(event, ensure_ascii=False, separators=(',', ':'))}\n\n"
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.post("/ai/conversations/{conversation_id}/archive")
