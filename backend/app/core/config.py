@@ -1,3 +1,4 @@
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
@@ -59,9 +60,19 @@ class Settings(BaseSettings):
     s3_use_ssl: bool = True
     # 下载令牌有效期（秒），比签名 URL 更短且下载时二次校验
     download_token_ttl_seconds: int = 300
+    # AI Provider（M7.2.8-C-2）：off / mock / openai；默认 off，不自动启用 Mock
+    ai_provider_mode: str = Field(default="off", pattern="^(off|mock|openai)$")
+    ai_base_url: str = ""
+    ai_model: str = ""
+    ai_api_key: str = ""
+    ai_timeout: float = 30.0
+    ai_max_retries: int = Field(default=1, ge=0, le=5)
+    # 旧版自定义网关配置（兼容保留）：仅在 AI_BASE_URL 为空时作为 base_url 来源，
+    # AI_AGENT_TOKEN 仅在 AI_API_KEY 为空时作为 api_key 来源，AI_UPSTREAM_TIMEOUT
+    # 仅在 AI_TIMEOUT 未显式设置时作为 timeout 来源。后续版本将移除。
     ai_agent_url: str = ""
     ai_agent_token: str = ""
-    ai_upstream_timeout: float = 15.0
+    ai_upstream_timeout: float = 0.0
     cors_origins: str = "*"
 
     # 交易与履约（手册 §8.3、§8.4、§10.3、§21.1）
@@ -126,6 +137,8 @@ class Settings(BaseSettings):
             raise ValueError("生产环境必须使用微信支付通道")
         if self.debug_login_enabled:
             raise ValueError("生产环境禁止开启调试登录")
+        if self.ai_provider_mode == "mock":
+            raise ValueError("生产环境禁止启用 AI mock 模式")
         if self.storage_backend != "s3" or not self.s3_bucket:
             raise ValueError("生产环境必须使用 S3 兼容私有对象存储并配置 S3_BUCKET")
         if not self.backup_dir:
@@ -139,6 +152,56 @@ class Settings(BaseSettings):
             if not value:
                 raise ValueError("生产环境微信支付配置不完整")
         return self
+
+
+@dataclass(frozen=True)
+class AiRuntimeConfig:
+    """AI Provider 运行时配置；仅含非敏感字段，api_key 永不参与序列化/日志。"""
+
+    mode: str
+    base_url: str
+    model: str
+    api_key: str = field(repr=False)
+    timeout: float
+    max_retries: int
+
+    def public_dict(self) -> dict:
+        """可安全进入日志/响应的字段（不含 key）。"""
+        return {
+            "mode": self.mode,
+            "baseUrl": self.base_url,
+            "model": self.model,
+            "timeout": self.timeout,
+            "maxRetries": self.max_retries,
+        }
+
+
+def resolve_ai_config(settings: Settings) -> AiRuntimeConfig:
+    """新旧配置覆盖规则（确定、可测试）：
+
+    - mode=off           → 不产生任何外部请求，其余字段可为空；
+    - mode=mock          → mock 来源标识固定；生产环境由 validator 拒绝；
+    - mode=openai        → 缺 base_url/model/api_key 任一即配置不完整（NOT_CONFIGURED）；
+    - 新字段优先：base_url 取 AI_BASE_URL，缺省回落 AI_AGENT_URL；
+                  api_key 取 AI_API_KEY，缺省回落 AI_AGENT_TOKEN；
+                  timeout 取 AI_TIMEOUT，仅当其为 0 时回落 AI_UPSTREAM_TIMEOUT；
+                  retries 取 AI_MAX_RETRIES。
+    """
+    mode = settings.ai_provider_mode
+    base_url = (settings.ai_base_url or settings.ai_agent_url or "").strip()
+    model = settings.ai_model.strip()
+    api_key = (settings.ai_api_key or settings.ai_agent_token or "").strip()
+    timeout = settings.ai_timeout if settings.ai_timeout > 0 else settings.ai_upstream_timeout
+    if timeout <= 0:
+        timeout = 15.0
+    return AiRuntimeConfig(
+        mode=mode,
+        base_url=base_url,
+        model=model,
+        api_key=api_key,
+        timeout=timeout,
+        max_retries=settings.ai_max_retries,
+    )
 
 
 @lru_cache
