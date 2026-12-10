@@ -7,7 +7,7 @@ from app.core.responses import ok
 from app.models import User
 from app.schemas.agent import AgentRequest
 from app.services.agent import agent_reply
-from app.services.ai import get_ai_provider
+from app.services.llm import get_provider
 
 router = APIRouter(tags=["agent"])
 
@@ -17,6 +17,6 @@ def post_agent_reply(
     payload: AgentRequest,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-    provider=Depends(get_ai_provider),
+    provider=Depends(get_provider),
 ) -> dict:
     return ok(agent_reply(db, user, payload, provider))

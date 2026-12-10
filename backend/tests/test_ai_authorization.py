@@ -12,7 +12,7 @@ from app.core.database import SessionLocal
 from app.core.security import utcnow
 from app.main import app
 from app.models import Binding, FamilyAuthorization, PatientProfile, User
-from app.services.ai import get_ai_provider
+from app.services.llm import get_provider
 from app.services.patients import ensure_self_profile
 from tests.support import BASE, auth, issue_token, make_actors
 
@@ -22,7 +22,7 @@ class FakeAiProvider:
         self.reply_text = reply
         self.calls: list[list[dict]] = []
 
-    def reply(self, messages: list[dict]) -> str:
+    def complete(self, messages: list[dict], *, timeout: float | None = None) -> str:
         self.calls.append(list(messages))
         return self.reply_text
 
@@ -30,7 +30,7 @@ class FakeAiProvider:
 @pytest.fixture
 def fake() -> FakeAiProvider:
     provider = FakeAiProvider()
-    app.dependency_overrides[get_ai_provider] = lambda: provider
+    app.dependency_overrides[get_provider] = lambda: provider
     yield provider
     app.dependency_overrides.clear()
 

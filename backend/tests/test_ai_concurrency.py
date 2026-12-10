@@ -26,7 +26,7 @@ class CountingProvider:
         self.calls = 0
         self._lock = threading.Lock()
 
-    def reply(self, messages: list[dict]) -> str:
+    def complete(self, messages: list[dict], *, timeout: float | None = None) -> str:
         with self._lock:
             self.calls += 1
         if self.sleep:

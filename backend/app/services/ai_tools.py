@@ -149,3 +149,82 @@ def execute_tool(db: Session, viewer: User, name: str, arguments: dict) -> dict:
     if name == "create_appointment_draft":
         return {"draft": create_appointment_draft(arguments)}
     raise ApiError(422, "不支持的工具调用")
+
+
+# --------------------------------------------------------------------------
+# 工具编排层（原 services/llm.py 迁移至此，M7.2.8-C-1）
+# --------------------------------------------------------------------------
+
+
+from typing import Protocol  # noqa: E402
+
+from app.services.ai_prompts import SYSTEM_PROMPT  # noqa: E402
+from app.services.llm import LLMError  # noqa: E402
+
+
+class ToolProvider(Protocol):
+    name: str
+
+    def complete(self, messages: list[dict], tools: list[dict]) -> dict: ...
+
+
+class NotConfiguredProvider:
+    name = "none"
+
+    def complete(self, messages: list[dict], tools: list[dict]) -> dict:
+        raise LLMError("未配置大模型供应商，AI 助手暂不可用")
+
+
+def _tool_specs() -> list[dict]:
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": spec["name"],
+                "description": spec["description"],
+                "parameters": spec["parameters"],
+            },
+        }
+        for spec in TOOL_SPECS
+    ]
+
+
+def handle_message(
+    db: Session,
+    viewer: User,
+    message: str,
+    provider: ToolProvider | None = None,
+    history: list[dict] | None = None,
+) -> dict:
+    """单轮对话：最多执行一个工具，返回回复与是否需用户确认。"""
+    if not (message or "").strip():
+        raise ApiError(422, "消息不能为空")
+    engine = provider or NotConfiguredProvider()
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    messages.extend(history or [])
+    messages.append({"role": "user", "content": message})
+    try:
+        decision = engine.complete(messages, _tool_specs())
+    except LLMError as exc:
+        raise ApiError(503, str(exc)) from exc
+
+    tool_name = decision.get("tool")
+    if not tool_name:
+        return {
+            "reply": decision.get("content", ""),
+            "tool": None,
+            "result": None,
+            "requiresConfirmation": False,
+        }
+
+    if tool_name not in {spec["name"] for spec in TOOL_SPECS}:
+        raise ApiError(422, "模型请求了未授权的工具")
+
+    result = execute_tool(db, viewer, tool_name, decision.get("arguments") or {})
+    confirmation = tool_name == "create_appointment_draft"
+    return {
+        "reply": decision.get("content", ""),
+        "tool": tool_name,
+        "result": result,
+        "requiresConfirmation": confirmation,
+    }

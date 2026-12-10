@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from app.core.database import SessionLocal
 from app.core.responses import ApiError
 from app.models import Order
-from app.services import ai_tools, llm
+from app.services import ai_tools
 from tests.support import BASE, auth, make_actors
 
 
@@ -73,7 +73,7 @@ def test_orchestrator_marks_draft_for_confirmation(client: TestClient):
                 },
             }
         )
-        result = llm.handle_message(db, user, "帮我约下周三内科", provider)
+        result = ai_tools.handle_message(db, user, "帮我约下周三内科", provider)
     assert result["requiresConfirmation"] is True
     assert result["result"]["draft"]["status"] == "DRAFT"
     assert any(tool["function"]["name"] == "create_appointment_draft" for tool in provider.seen_tools)
@@ -84,7 +84,7 @@ def test_default_provider_is_not_configured(client: TestClient):
     with SessionLocal() as db:
         user = db.get(__import__("app.models", fromlist=["User"]).User, "usr_ai_default")
         with pytest.raises(ApiError) as exc:
-            llm.handle_message(db, user, "你好")
+            ai_tools.handle_message(db, user, "你好")
     assert exc.value.status_code == 503
 
 
@@ -93,4 +93,4 @@ def test_model_cannot_call_unlisted_tool(client: TestClient):
     with SessionLocal() as db:
         user = db.get(__import__("app.models", fromlist=["User"]).User, "usr_ai_bad")
         with pytest.raises(ApiError):
-            llm.handle_message(db, user, "帮我退款", FakeProvider({"tool": "refund_all", "arguments": {}}))
+            ai_tools.handle_message(db, user, "帮我退款", FakeProvider({"tool": "refund_all", "arguments": {}}))

@@ -13,7 +13,7 @@ from app.core.responses import ok
 from app.models import User
 from app.schemas.ai import CreateConversationRequest, SendMessageRequest
 from app.services import ai_service
-from app.services.ai import get_ai_provider
+from app.services.llm import get_provider
 
 router = APIRouter(tags=["ai"])
 
@@ -63,7 +63,7 @@ def post_message(
     payload: SendMessageRequest,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-    provider=Depends(get_ai_provider),
+    provider=Depends(get_provider),
 ) -> dict:
     return ok(ai_service.send_message(db, user, conversation_id, payload, provider))
 

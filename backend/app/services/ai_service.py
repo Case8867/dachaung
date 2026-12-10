@@ -32,7 +32,8 @@ from app.models.ai import (
     MSG_USER,
 )
 from app.models.patient import PROFILE_ACTIVE
-from app.services.ai import SYSTEM_PROMPT, AiProvider
+from app.services.ai_prompts import SYSTEM_PROMPT
+from app.services.llm import LLMProvider
 from app.services.patients import resolve_patient
 
 MAX_CONTEXT_MESSAGES = 20
@@ -321,7 +322,7 @@ def send_message(
     viewer: User,
     conversation_id: str,
     payload,
-    provider: AiProvider,
+    provider: LLMProvider,
 ) -> dict:
     conversation = _conversation_for(db, viewer, conversation_id)
     content = (payload.content or "").strip()
@@ -394,7 +395,7 @@ def send_message(
 
         started = time.monotonic()
         try:
-            reply = provider.reply(upstream)
+            reply = provider.complete(upstream)
         except ApiError:
             raise
         except Exception as exc:  # noqa: BLE001 - 统一转成业务错误

@@ -5,7 +5,8 @@ from app.core.ratelimit import check_rate
 from app.core.security import utf16_length
 from app.models import User
 from app.schemas.agent import AgentRequest
-from app.services.ai import SYSTEM_PROMPT, AiProvider
+from app.services.ai_prompts import SYSTEM_PROMPT
+from app.services.llm import LLMError, LLMProvider
 
 
 def validate_messages(messages: list) -> list[dict]:
@@ -34,13 +35,13 @@ def validate_messages(messages: list) -> list[dict]:
     return result
 
 
-def agent_reply(db: Session, viewer: User, payload: AgentRequest, provider: AiProvider) -> dict:
+def agent_reply(db: Session, viewer: User, payload: AgentRequest, provider: LLMProvider) -> dict:
     check_rate(db, viewer.id, "agent_reply", 10)
     messages = validate_messages(payload.messages)
     upstream_messages = [{"role": "system", "content": SYSTEM_PROMPT}, *messages]
     try:
-        reply = provider.reply(upstream_messages)
-    except RuntimeError as exc:
+        reply = provider.complete(upstream_messages)
+    except LLMError as exc:
         message = str(exc)
         if "未配置" in message:
             raise ApiError(503, "AI 服务暂未配置") from exc

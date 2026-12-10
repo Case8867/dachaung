@@ -1,84 +1,85 @@
-"""统一 LLM 适配层（设计 + 可测试骨架，不接真实模型）。
+"""统一 LLM Provider 层（M7.2.8-C-1）。
 
-约束：
-- 默认 `NotConfiguredProvider`：没有配置供应商时不产生任何外部请求；
-- 不向第三方发送真实健康数据：工具结果只在本地拼进回复，配置层需显式开启；
-- 只允许 `ai_tools.TOOL_SPECS` 中的工具，未知工具直接拒绝；
-- 预约只返回草稿，必须用户确认。
+唯一的上游模型调用入口：
+- 两条业务链路（`/agent/reply` 与 AI 会话消息接口）都经此调用模型；
+- 默认 `HttpProvider` 走现有 `AI_AGENT_URL` 网关协议（`{messages} -> {reply}`）；
+- 未配置时 `DisabledProvider` 抛 `LLMError("AI 服务未配置")`；
+- `stream()` 为 M7.2.8-C-4 预留，本阶段**未实现**（明确抛 `NotImplementedError`）。
+
+工具编排（`handle_message` 等）已迁至 `services/ai_tools.py`，本层只负责模型调用。
 """
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Iterator, Protocol
 
-from sqlalchemy.orm import Session
+import httpx
 
-from app.core.responses import ApiError
-from app.models import User
-from app.services import ai_tools
-
-SYSTEM_PROMPT = (
-    "你是安程医伴的就诊助手，只提供健康知识、就诊流程辅助与基于审核规则的提醒；"
-    "不能诊断、不能改药、不能替用户下单或支付。涉及医院/科室只使用平台正式目录；"
-    "需要预约时只能生成草稿并让用户确认。"
-)
+from app.core.config import get_settings
 
 
 class LLMError(RuntimeError):
-    pass
+    """统一的模型调用错误，由调用方（agent / ai_service）分类为具体 HTTP 错误。"""
 
 
 class LLMProvider(Protocol):
+    """Provider 基础接口。"""
+
     name: str
 
-    def complete(self, messages: list[dict], tools: list[dict]) -> dict: ...
+    def complete(self, messages: list[dict], *, timeout: float | None = None) -> str: ...
+
+    def stream(self, messages: list[dict], *, timeout: float | None = None) -> Iterator[dict]: ...
 
 
-class NotConfiguredProvider:
+class HttpProvider:
+    """现有网关协议 Provider（`{messages} -> {reply}`）。C-3 将替换为 OpenAI 兼容。"""
+
+    name = "http"
+
+    def __init__(self, url: str, token: str, timeout: float):
+        self.url = url
+        self.token = token
+        self.timeout = timeout
+
+    def complete(self, messages: list[dict], *, timeout: float | None = None) -> str:
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        with httpx.Client(timeout=timeout or self.timeout) as client:
+            response = client.post(self.url, json={"messages": messages}, headers=headers)
+        if response.status_code >= 400:
+            raise LLMError(f"AI 上游返回 {response.status_code}")
+        data = response.json()
+        reply = data.get("reply")
+        if not isinstance(reply, str) or not reply.strip():
+            raise LLMError("AI 上游未返回有效回复")
+        return reply
+
+    def stream(self, messages: list[dict], *, timeout: float | None = None) -> Iterator[dict]:
+        raise NotImplementedError("流式输出将在 M7.2.8-C-4 实现")
+
+
+class DisabledProvider:
     name = "none"
 
-    def complete(self, messages: list[dict], tools: list[dict]) -> dict:
-        raise LLMError("未配置大模型供应商，AI 助手暂不可用")
+    def complete(self, messages: list[dict], *, timeout: float | None = None) -> str:
+        raise LLMError("AI 服务未配置")
+
+    def stream(self, messages: list[dict], *, timeout: float | None = None) -> Iterator[dict]:
+        raise LLMError("AI 服务未配置")
 
 
-def _tool_specs() -> list[dict]:
-    return [
-        {"type": "function", "function": {"name": spec["name"], "description": spec["description"], "parameters": spec["parameters"]}}
-        for spec in ai_tools.TOOL_SPECS
-    ]
+def get_provider() -> LLMProvider:
+    """按现有配置返回 Provider。未配置 URL 时返回 DisabledProvider（不产生外部请求）。"""
+    settings = get_settings()
+    if not settings.ai_agent_url:
+        return DisabledProvider()
+    return HttpProvider(
+        settings.ai_agent_url, settings.ai_agent_token, settings.ai_upstream_timeout
+    )
 
 
-def handle_message(
-    db: Session,
-    viewer: User,
-    message: str,
-    provider: LLMProvider | None = None,
-    history: list[dict] | None = None,
-) -> dict:
-    """单轮对话：最多执行一个工具，返回回复与是否需用户确认。"""
-    if not (message or "").strip():
-        raise ApiError(422, "消息不能为空")
-    engine = provider or NotConfiguredProvider()
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-    messages.extend(history or [])
-    messages.append({"role": "user", "content": message})
-    try:
-        decision = engine.complete(messages, _tool_specs())
-    except LLMError as exc:
-        raise ApiError(503, str(exc)) from exc
-
-    tool_name = decision.get("tool")
-    if not tool_name:
-        return {"reply": decision.get("content", ""), "tool": None, "result": None, "requiresConfirmation": False}
-
-    if tool_name not in {spec["name"] for spec in ai_tools.TOOL_SPECS}:
-        raise ApiError(422, "模型请求了未授权的工具")
-
-    result = ai_tools.execute_tool(db, viewer, tool_name, decision.get("arguments") or {})
-    confirmation = tool_name == "create_appointment_draft"
-    return {
-        "reply": decision.get("content", ""),
-        "tool": tool_name,
-        "result": result,
-        "requiresConfirmation": confirmation,
-    }
+def complete_once(
+    messages: list[dict], *, provider: LLMProvider | None = None, timeout: float | None = None
+) -> str:
+    """单次完整回复的唯一入口。异常（LLMError / httpx.TimeoutException）向上传播。"""
+    return (provider or get_provider()).complete(messages, timeout=timeout)
