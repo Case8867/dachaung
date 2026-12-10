@@ -6,7 +6,7 @@ from app.core.security import utf16_length
 from app.models import User
 from app.schemas.agent import AgentRequest
 from app.services.ai_prompts import SYSTEM_PROMPT
-from app.services.llm import LLMError, LLMProvider
+from app.services.llm import AiCallError, LLMProvider, complete_once, error_http
 
 
 def validate_messages(messages: list) -> list[dict]:
@@ -40,14 +40,10 @@ def agent_reply(db: Session, viewer: User, payload: AgentRequest, provider: LLMP
     messages = validate_messages(payload.messages)
     upstream_messages = [{"role": "system", "content": SYSTEM_PROMPT}, *messages]
     try:
-        reply = provider.complete(upstream_messages)
-    except LLMError as exc:
-        message = str(exc)
-        if "未配置" in message:
-            raise ApiError(503, "AI 服务暂未配置") from exc
-        raise ApiError(502, "AI 服务调用失败") from exc
-    except Exception as exc:
-        raise ApiError(502, "AI 服务调用失败") from exc
+        reply = complete_once(upstream_messages, provider=provider)
+    except AiCallError as exc:
+        status, message = error_http(exc.code)
+        raise ApiError(status, message) from exc
 
     if utf16_length(reply) > 16000:
         raise ApiError(502, "AI 回复过长")

@@ -8,10 +8,19 @@ from app.core.security import digest_token, new_token, utcnow
 from app.main import app
 from app.models import Session as UserSession
 from app.models import User
-from app.services.llm import LLMError, get_provider
+from app.services.llm import (
+    AUTHENTICATION_FAILED,
+    EMPTY_REPLY,
+    NOT_CONFIGURED,
+    UPSTREAM_ERROR,
+    AiCallError,
+    get_provider,
+)
 
 
 class FakeAiProvider:
+    model = "test-fake"
+
     def __init__(self, reply: str = "可以先确认就诊城市、医院和时间。", error: str | None = None):
         self.reply_text = reply
         self.error = error
@@ -20,7 +29,13 @@ class FakeAiProvider:
     def complete(self, messages: list[dict], *, timeout: float | None = None) -> str:
         self.messages = messages
         if self.error:
-            raise LLMError(self.error)
+            code = {
+                "AI 服务未配置": NOT_CONFIGURED,
+                "AI 上游返回 500": UPSTREAM_ERROR,
+                "AI 上游鉴权失败": AUTHENTICATION_FAILED,
+                "AI 上游未返回有效回复": EMPTY_REPLY,
+            }.get(self.error, UPSTREAM_ERROR)
+            raise AiCallError(code)
         return self.reply_text
 
 

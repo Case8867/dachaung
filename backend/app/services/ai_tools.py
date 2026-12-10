@@ -159,7 +159,7 @@ def execute_tool(db: Session, viewer: User, name: str, arguments: dict) -> dict:
 from typing import Protocol  # noqa: E402
 
 from app.services.ai_prompts import SYSTEM_PROMPT  # noqa: E402
-from app.services.llm import LLMError  # noqa: E402
+from app.services.llm import AiCallError, NOT_CONFIGURED, error_http  # noqa: E402
 
 
 class ToolProvider(Protocol):
@@ -169,10 +169,12 @@ class ToolProvider(Protocol):
 
 
 class NotConfiguredProvider:
+    """工具编排专用默认 Provider；与 llm.OffProvider 共用同一结构化错误。"""
+
     name = "none"
 
     def complete(self, messages: list[dict], tools: list[dict]) -> dict:
-        raise LLMError("未配置大模型供应商，AI 助手暂不可用")
+        raise AiCallError(NOT_CONFIGURED, detail="tool provider not configured")
 
 
 def _tool_specs() -> list[dict]:
@@ -205,8 +207,9 @@ def handle_message(
     messages.append({"role": "user", "content": message})
     try:
         decision = engine.complete(messages, _tool_specs())
-    except LLMError as exc:
-        raise ApiError(503, str(exc)) from exc
+    except AiCallError as exc:
+        status, message = error_http(exc.code)
+        raise ApiError(status, message) from exc
 
     tool_name = decision.get("tool")
     if not tool_name:

@@ -20,6 +20,8 @@ from tests.support import BASE, auth, make_actors
 class CountingProvider:
     """线程安全的模型替身：计数 + 可选延迟，用于扩大并发窗口。"""
 
+    model = "test-fake"
+
     def __init__(self, reply: str = "收到。", sleep: float = 0.0):
         self.reply_text = reply
         self.sleep = sleep

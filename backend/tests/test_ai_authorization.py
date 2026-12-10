@@ -18,6 +18,8 @@ from tests.support import BASE, auth, issue_token, make_actors
 
 
 class FakeAiProvider:
+    model = "test-fake"
+
     def __init__(self, reply: str = "收到。"):
         self.reply_text = reply
         self.calls: list[list[dict]] = []

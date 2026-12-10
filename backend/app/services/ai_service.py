@@ -11,7 +11,6 @@ from __future__ import annotations
 import secrets
 import time
 
-import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -33,7 +32,14 @@ from app.models.ai import (
 )
 from app.models.patient import PROFILE_ACTIVE
 from app.services.ai_prompts import SYSTEM_PROMPT
-from app.services.llm import LLMProvider
+from app.services.llm import (
+    AiCallError,
+    EMPTY_REPLY,
+    LLMProvider,
+    complete_once,
+    error_http,
+    normalize_error,
+)
 from app.services.patients import resolve_patient
 
 MAX_CONTEXT_MESSAGES = 20
@@ -282,17 +288,6 @@ def _replay(db: Session, conversation: AiConversation, user_message: AiMessage) 
     }
 
 
-def _classify_error(exc: Exception) -> tuple[str, int, str]:
-    if isinstance(exc, httpx.TimeoutException):
-        return "UPSTREAM_TIMEOUT", 504, "AI 服务超时，请稍后重试"
-    message = str(exc)
-    if "未配置" in message:
-        return "NOT_CONFIGURED", 503, "AI 服务暂未配置"
-    if "未返回有效回复" in message:
-        return "EMPTY_REPLY", 502, "AI 服务返回内容为空"
-    return "UPSTREAM_ERROR", 502, "AI 服务调用失败"
-
-
 def _record_failure(
     db: Session, conversation: AiConversation, error_class: str, duration_ms: int
 ) -> AiMessage:
@@ -395,21 +390,26 @@ def send_message(
 
         started = time.monotonic()
         try:
-            reply = provider.complete(upstream)
-        except ApiError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - 统一转成业务错误
-            error_class, status, message = _classify_error(exc)
-            _record_failure(db, conversation, error_class, int((time.monotonic() - started) * 1000))
+            reply = complete_once(upstream, provider=provider)
+        except AiCallError as exc:
+            status, message = error_http(exc.code)
+            _record_failure(db, conversation, exc.code, int((time.monotonic() - started) * 1000))
+            raise ApiError(status, message) from exc
+        except Exception as exc:  # noqa: BLE001 - 兜底归一（自定义 Provider）
+            normalized = normalize_error(exc)
+            status, message = error_http(normalized.code)
+            _record_failure(db, conversation, normalized.code, int((time.monotonic() - started) * 1000))
             raise ApiError(status, message) from exc
 
         duration_ms = int((time.monotonic() - started) * 1000)
         reply = (reply or "").strip()
         if not reply or utf16_length(reply) > MAX_REPLY_CHARS:
-            error_class = "EMPTY_REPLY" if not reply else "UPSTREAM_ERROR"
-            _record_failure(db, conversation, error_class, duration_ms)
-            raise ApiError(502, "AI 服务返回内容无效")
+            code = EMPTY_REPLY if not reply else "INVALID_RESPONSE"
+            _record_failure(db, conversation, code, duration_ms)
+            status, message = error_http(code)
+            raise ApiError(status, message)
 
+        model_name = str(getattr(provider, "model", "") or "")[:64]
         assistant = AiMessage(
             id=_new_id("aimsg"),
             conversation_id=conversation.id,
@@ -418,7 +418,7 @@ def send_message(
             status=MSG_COMPLETED,
             client_message_id="srv_" + _new_id("m"),
             used_context=False,
-            model="",
+            model=model_name,
             duration_ms=duration_ms,
             created_at=utcnow(),
         )
@@ -434,4 +434,5 @@ def send_message(
         "contextRefs": [],
         "contextReason": CONTEXT_REASON_NOT_ENABLED,
         "replayed": False,
+        "model": model_name,
     }

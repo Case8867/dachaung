@@ -17,6 +17,8 @@ M2 = "陪诊能帮我做什么？"
 
 
 class FakeAiProvider:
+    model = "test-fake"
+
     def __init__(self, reply: str = "可以先确认就诊城市和时间。", error: Exception | None = None):
         self.reply_text = reply
         self.error = error
