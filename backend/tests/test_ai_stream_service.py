@@ -206,36 +206,46 @@ def test_stream_unauthorized_use_context_rejected_before_model(client, token):
     assert response.status_code in (403, 404)
 
 
-def test_stream_concurrent_distinct_messages_keep_pairing(client, token):
-    """真实线程并发同一会话不同消息：无半截 COMPLETED，配对完整。"""
+def test_stream_concurrent_distinct_messages_keep_pairing(tmp_path):
+    """真实线程并发同一会话不同消息（文件 SQLite 隔离）：无半截 COMPLETED。"""
     import threading
     from types import SimpleNamespace
 
-    from app.core.database import SessionLocal as SL
-    from app.models import AiConversation
-    from app.services import ai_service
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import NullPool
+
+    from app.core.database import Base
+    from app.models import AiConversation, AiMessage, PatientProfile, User
+    from app.services import ai_service as svc
+    from app.models.patient import PROFILE_ACTIVE
+
+    engine = create_engine(
+        "sqlite:///" + str(tmp_path / "stream_conc.db"),
+        connect_args={"check_same_thread": False},
+        poolclass=NullPool,
+    )
+    Base.metadata.create_all(engine)
+    Sessions = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with Sessions() as db:
+        user = User(id="usr_stream_conc", name="用户", role="user")
+        db.add(user)
+        db.flush()
+        db.add(PatientProfile(id="patient_stream_conc", owner_user_id=user.id, self_user_id=user.id, display_name="本人", status=PROFILE_ACTIVE))
+        conv = AiConversation(id="conv_stream_conc", user_id=user.id, patient_id="patient_stream_conc", status="ACTIVE")
+        db.add(conv)
+        db.commit()
 
     provider = StreamProvider(("A", "B"))
-    cid = conv_id(client, token)
-    with SL() as db:
-        user_id = db.scalar(
-            select(UserSession.user_id).where(
-                UserSession.token_digest == __import__("app.core.security", fromlist=["digest_token"]).digest_token(token)
-            )
-        )
     errors = []
 
     def worker(i):
         try:
-            with SL() as db:
-                user = db.get(User, user_id)
-                conv = db.get(AiConversation, cid)
-                payload = SimpleNamespace(
-                    content=f"问题{i}", client_message_id=f"sse-c{i}", use_context=False
-                )
-                events = list(
-                    ai_service.stream_message_events(db, user, conv.id, payload, provider)
-                )
+            with Sessions() as db:
+                viewer = db.get(User, "usr_stream_conc")
+                conversation = db.get(AiConversation, "conv_stream_conc")
+                payload = SimpleNamespace(content=f"问题{i}", client_message_id=f"sse-c{i}", use_context=False)
+                events = list(svc.stream_message_events(db, viewer, conversation.id, payload, provider))
                 if not any(e["type"] == "done" for e in events):
                     errors.append(f"missing done for {i}")
         except Exception as exc:  # noqa: BLE001
@@ -246,19 +256,13 @@ def test_stream_concurrent_distinct_messages_keep_pairing(client, token):
         t.start()
     for t in threads:
         t.join()
+    engine.dispose()
 
     assert errors == [], errors
-    with SL() as db:
-        users = db.scalars(
-            select(AiMessage).where(
-                AiMessage.conversation_id == cid, AiMessage.role == "user"
-            )
-        ).all()
-        assistants = db.scalars(
-            select(AiMessage).where(
-                AiMessage.conversation_id == cid, AiMessage.role == "assistant"
-            )
-        ).all()
+    check_engine = create_engine("sqlite:///" + str(tmp_path / "stream_conc.db"))
+    with sessionmaker(bind=check_engine)() as db:
+        users = db.scalars(select(AiMessage).where(AiMessage.conversation_id == "conv_stream_conc", AiMessage.role == "user")).all()
+        assistants = db.scalars(select(AiMessage).where(AiMessage.conversation_id == "conv_stream_conc", AiMessage.role == "assistant")).all()
     assert len(users) == len(assistants) == 3
     assert {m.client_message_id for m in users} == {"sse-c0", "sse-c1", "sse-c2"}
     for msg in assistants:
