@@ -43,7 +43,7 @@ CODE_LABELS = {
     MEDICATION_MANAGE: "用药计划管理",
     ORDER_PAY: "订单费用代付",
     ORDER_CREATE: "代为预约",
-    AI_PROFILE_READ: "AI 持续档案访问",
+    AI_PROFILE_READ: "AI 健康资料读取",
 }
 
 

@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core import locks
+from app.core.access import ai_profile_access, require_ai_profile_read
 from app.core.ratelimit import check_rate
 from app.core.responses import ApiError
 from app.core.security import utcnow, utf16_length
@@ -55,13 +56,13 @@ def _iso(value) -> str | None:
 
 
 def _scope_patient(db: Session, viewer: User, patient_ref: str) -> PatientProfile:
-    """解析并校验当前账号能否把会话绑定到该就诊人。
+    """解析并校验当前账号能否把会话绑定到该就诊人（L1：绑定会话，不含数据读取）。
 
-    A 阶段只放行两种关系：
+    放行三种关系：
     - 本人档案（`self_user_id == viewer.id`）；
-    - 本人代建的档案（`owner_user_id == viewer.id`）。
+    - 本人代建的档案（`owner_user_id == viewer.id`）——可围绕其聊天；
+    - 持有效 `FAMILY_AI_PROFILE_READ` 且双向绑定有效的家属（M7.2.8-B）。
 
-    家属即使持有 `HEALTH_VIEW` 也不放行——AI 资料范围在 B 阶段单独授权；
     陪诊师/管理员不属于以上任一关系，自然被拒绝。
     """
     profile = resolve_patient(db, viewer, patient_ref)
@@ -69,7 +70,9 @@ def _scope_patient(db: Session, viewer: User, patient_ref: str) -> PatientProfil
         raise ApiError(409, "该就诊人档案待确认，暂不可用")
     if profile.self_user_id == viewer.id or profile.owner_user_id == viewer.id:
         return profile
-    raise ApiError(403, "AI 会话暂仅支持本人及本人代建的档案")
+    if ai_profile_access(db, viewer, profile.id):
+        return profile
+    raise ApiError(403, "AI 会话暂仅支持本人、本人代建的档案及已授权的家属")
 
 
 def _patient_accessible(db: Session, viewer: User, patient_id: str) -> bool:
@@ -326,6 +329,13 @@ def send_message(
         raise ApiError(422, "消息内容不能为空")
     if utf16_length(content) > MAX_USER_CHARS:
         raise ApiError(422, "消息内容不能超过 1000 字")
+
+    # 请求健康上下文时，先做 AI 专属授权校验（B 阶段）。
+    # 通过后仍不注入任何资料，返回 NOT_ENABLED；不通过则 403。
+    # 代建 owner 走不到这里 —— ai_profile_access 不因 owner 自动放行。
+    use_context = bool(getattr(payload, "use_context", False))
+    if use_context:
+        require_ai_profile_read(db, viewer, conversation.patient_id)
 
     client_message_id = (payload.client_message_id or "").strip()[:64]
     if client_message_id:
