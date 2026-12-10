@@ -289,9 +289,26 @@ def _replay(db: Session, conversation: AiConversation, user_message: AiMessage) 
 
 
 def _safe_model_text(raw: str) -> str:
-    """清洗模型标识：限长、去控制字符、拒绝疑似密钥/URL。"""
-    cleaned = "".join(ch for ch in str(raw or "") if ch.isprintable()).strip()[:64]
-    if "://" in cleaned or cleaned.startswith("sk-") or "bearer" in cleaned.lower():
+    """严格白名单校验模型标识（不安全即返回空串，不抛异常）。
+
+    仅允许 A-Z a-z 0-9 . _ - / :；拒绝空格/中文/控制字符/URL/密钥特征，
+    以及首尾危险分隔符与连续分隔符。
+    """
+    if not isinstance(raw, str):
+        return ""
+    cleaned = raw.strip()
+    if not cleaned or len(cleaned) > 64:
+        return ""
+    allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/:")
+    if any(ch not in allowed for ch in cleaned):
+        return ""
+    lower = cleaned.lower()
+    if "://" in cleaned or "sk-" in lower or "bearer" in lower:
+        return ""
+    if cleaned[0] in "-/:._" or cleaned[-1] in "-/:._":
+        return ""
+    sep = "-/:._"
+    if any(a in sep and b in sep for a, b in zip(cleaned, cleaned[1:])):
         return ""
     return cleaned
 
