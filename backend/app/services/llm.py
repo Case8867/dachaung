@@ -122,7 +122,14 @@ class _BaseProvider:
     model = ""
 
     def stream(self, messages: list[dict], *, timeout: float | None = None) -> Iterator[dict]:
-        raise NotImplementedError("流式输出将在 M7.2.8-C-4 实现")
+        """默认以单次完整回复模拟为单条 delta（非真正流式）。"""
+        content = self.complete(messages, timeout=timeout)
+        if content:
+            yield {"type": "delta", "content": content}
+
+
+class StreamUnavailableError(AiCallError):
+    """流式能力不可用（配置缺失/上游不支持）。"""
 
 
 class OffProvider(_BaseProvider):
@@ -241,6 +248,65 @@ class OpenAiCompatProvider(_BaseProvider):
                 time.sleep(min(0.2 * (2**attempt), 1.0))
         raise last or AiCallError(UPSTREAM_ERROR)
 
+    def stream(self, messages: list[dict], *, timeout: float | None = None) -> Iterator[dict]:
+        """标准 OpenAI SSE 流式：逐 data 事件产出 delta；错误统一 AiCallError。"""
+        if not self.cfg.base_url or not self.cfg.model or not self.cfg.api_key:
+            raise AiCallError(NOT_CONFIGURED, detail="base_url/model/api_key missing")
+        headers = {
+            "Authorization": f"Bearer {self.cfg.api_key}",
+            "Content-Type": "application/json",
+        }
+        payload = {"model": self.cfg.model, "messages": messages, "stream": True}
+        try:
+            if self._client is not None:
+                response = self._client.post(
+                    self.url, json=payload, headers=headers, timeout=timeout or self.cfg.timeout
+                )
+            else:
+                response = httpx.post(
+                    self.url, json=payload, headers=headers, timeout=timeout or self.cfg.timeout
+                )
+            if response.status_code >= 400:
+                raise _status_error(response.status_code)
+            response.raise_for_status()
+            yield from _iter_sse_deltas(response)
+        except AiCallError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise normalize_error(exc) from exc
+
+
+def _iter_sse_deltas(response: httpx.Response) -> Iterator[dict]:
+    """解析 SSE `data:` 行；忽略 [DONE] 与非 content delta。"""
+    for line in response.iter_lines():
+        if not line or line.startswith(":"):
+            continue
+        if not line.startswith("data:"):
+            continue
+        raw = line[5:].strip()
+        if not raw or raw == "[DONE]":
+            continue
+        try:
+            import json
+
+            data = json.loads(raw)
+        except Exception as exc:  # noqa: BLE001
+            raise AiCallError(INVALID_RESPONSE, detail="invalid sse json") from exc
+        if not isinstance(data, dict):
+            raise AiCallError(INVALID_RESPONSE, detail="sse payload not object")
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices:
+            continue
+        first = choices[0]
+        if not isinstance(first, dict):
+            continue
+        delta = first.get("delta")
+        if not isinstance(delta, dict):
+            continue
+        content = delta.get("content")
+        if isinstance(content, str) and content:
+            yield {"type": "delta", "content": content}
+
 
 def _completions_url(base_url: str) -> str:
     """拼接 Chat Completions 地址，避免 /v1 或 /chat/completions 重复。"""
@@ -311,4 +377,17 @@ def complete_once(
     except AiCallError:
         raise
     except Exception as exc:  # noqa: BLE001 - 兼容测试替身/自定义 Provider
+        raise normalize_error(exc) from exc
+
+
+def stream_once(
+    messages: list[dict], *, provider: LLMProvider | None = None, timeout: float | None = None
+) -> Iterator[dict]:
+    """流式回复的统一入口：产出 `{"type":"delta","content":...}`；错误结构化。"""
+    engine = provider or get_provider()
+    try:
+        yield from engine.stream(messages, timeout=timeout)
+    except AiCallError:
+        raise
+    except Exception as exc:  # noqa: BLE001
         raise normalize_error(exc) from exc
