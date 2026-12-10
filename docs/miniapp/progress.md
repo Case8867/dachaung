@@ -2,6 +2,15 @@
 
 更新：2026-12-10
 
+## M7.2.3：微信原生地图与坐标治理（代码完成，真机未验证）
+
+- 迁移 0012：院区坐标系/来源/核验字段 + 订单医院坐标快照；旧坐标统一 UNKNOWN，不转换、不删除。
+- 新增 `/hospitals/map`（bbox + zoom + limit + 直线距离）与 `/hospitals/{id}/location`，只返回已核验 GCJ-02。
+- 小程序新增 `pages/hospital-map`，仅在有效坐标时显示 Marker；directory/form 增加地图入口，detail 无有效坐标时完全隐藏地图区域。
+- 坐标审查：0 条已核验 GCJ-02，5 条 NULL 标记 UNKNOWN，地图为空状态。
+- 自动化：后端 176 通过（14 skip），MySQL 13 项通过，Node 98，check-project 57，check-wxml 25。
+- 未验证：微信开发者工具与真机（定位授权、Marker 位置、wx.openLocation、弱网）。
+
 ## M7.2.2：生产基础设施 + 医院/地图/AI 前置（已完成）
 
 - 文件存储：`app/core/storage.py` 统一适配器（local / S3 兼容，私有 ACL），病历、批次照片、取药凭证全部走适配器。
