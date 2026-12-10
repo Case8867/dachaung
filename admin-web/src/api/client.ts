@@ -1,6 +1,11 @@
 const TOKEN_KEY = 'ancheng_admin_token'
 const ROLE_KEY = 'ancheng_admin_role'
 
+// 统一 API 基地址：后端所有路由注册在 /api/v1 下。
+// 页面只写业务路径（如 /admin/orders），前缀在此处拼接一次；
+// 调用方若已带 /api/ 前缀则不重复添加，避免双前缀导致 404。
+const API_BASE = (import.meta.env.VITE_API_BASE || '/api/v1').replace(/\/$/, '')
+
 export class ApiError extends Error {
   status: number
   code?: number
@@ -39,15 +44,21 @@ export function clearSession(): void {
 
 type Query = Record<string, string | number | boolean | undefined | null>
 
+function withBase(path: string): string {
+  if (path.startsWith('/api/')) return path
+  return `${API_BASE}${path.startsWith('/') ? '' : '/'}${path}`
+}
+
 function buildUrl(path: string, query?: Query): string {
-  if (!query) return path
+  const fullPath = withBase(path)
+  if (!query) return fullPath
   const search = new URLSearchParams()
   Object.entries(query).forEach(([key, value]) => {
     if (value === undefined || value === null || value === '') return
     search.append(key, String(value))
   })
   const suffix = search.toString()
-  return suffix ? `${path}?${suffix}` : path
+  return suffix ? `${fullPath}?${suffix}` : fullPath
 }
 
 interface RequestOptions {

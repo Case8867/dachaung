@@ -18,7 +18,13 @@ describe('api client', () => {
     const data = await request('/admin/orders', { query: { status: 'PAID', limit: 20, keyword: '' } })
     expect(data).toEqual({ items: [1] })
     const url = fetchMock.mock.calls[0][0] as string
-    expect(url).toBe('/admin/orders?status=PAID&limit=20')
+    expect(url).toBe('/api/v1/admin/orders?status=PAID&limit=20')
+  })
+
+  it('does not double-prefix when caller already uses /api/', async () => {
+    const fetchMock = mockFetch(200, { code: 0, data: null })
+    await request('/api/v1/admin/dashboard')
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/admin/dashboard')
   })
 
   it('sends bearer token when logged in', async () => {
