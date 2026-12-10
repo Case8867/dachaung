@@ -17,6 +17,7 @@ from app.routers import (
     admin_finance,
     admin_provider,
     agent,
+    ai,
     auth,
     bindings,
     chat,
@@ -90,6 +91,7 @@ app.include_router(reminders.router, prefix="/api/v1")
 app.include_router(medication.router, prefix="/api/v1")
 app.include_router(reports.router, prefix="/api/v1")
 app.include_router(agent.router, prefix="/api/v1")
+app.include_router(ai.router, prefix="/api/v1")
 app.include_router(guide.router, prefix="/api/v1")
 app.include_router(wechat.router, prefix="/api/v1")
 app.include_router(grants.router, prefix="/api/v1")

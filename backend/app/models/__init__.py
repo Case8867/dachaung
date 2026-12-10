@@ -1,4 +1,5 @@
 from app.core.database import Base
+from app.models.ai import AiConversation, AiMessage
 from app.models.admin import AuditLog
 from app.models.admin_ops import (
     ProviderCredential,
@@ -60,6 +61,8 @@ from app.models.payment import (
 
 __all__ = [
     "Base",
+    "AiConversation",
+    "AiMessage",
     "AuditLog",
     "ProviderCredential",
     "ProviderTrainingRecord",

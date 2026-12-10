@@ -15,6 +15,7 @@ from app.migrations import (  # noqa: F401
     v0012_map_coordinates,
     v0013_consistency_fixes,
     v0014_aftersale_recovery,
+    v0015_ai_conversations,
 )
 
 __all__ = [
@@ -32,4 +33,5 @@ __all__ = [
     "v0012_map_coordinates",
     "v0013_consistency_fixes",
     "v0014_aftersale_recovery",
+    "v0015_ai_conversations",
 ]

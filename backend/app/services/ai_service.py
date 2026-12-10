@@ -1,0 +1,399 @@
+"""AI 助手会话服务（M7.2.8-A）。
+
+本阶段边界：
+- 只做会话/消息持久化、多轮上下文、幂等与状态管理；
+- **不读取任何健康资料**（病历/用药/日报/风险），`useContext` 一律忽略并回 `NOT_ENABLED`；
+- 家属 AI 授权链路在 B 阶段实现，A 阶段对非本人/非代建档者返回 403。
+"""
+
+from __future__ import annotations
+
+import secrets
+import time
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core import locks
+from app.core.ratelimit import check_rate
+from app.core.responses import ApiError
+from app.core.security import utcnow, utf16_length
+from app.models import AiConversation, AiMessage, PatientProfile, User
+from app.models.ai import (
+    CONV_ACTIVE,
+    CONV_ARCHIVED,
+    CONV_DELETED,
+    CONTEXT_REASON_NOT_ENABLED,
+    MSG_ASSISTANT,
+    MSG_COMPLETED,
+    MSG_FAILED,
+    MSG_USER,
+)
+from app.models.patient import PROFILE_ACTIVE
+from app.services.ai import SYSTEM_PROMPT, AiProvider
+from app.services.patients import resolve_patient
+
+MAX_CONTEXT_MESSAGES = 20
+MAX_CONTEXT_BYTES = 55000
+MAX_USER_CHARS = 1000
+MAX_REPLY_CHARS = 16000
+DEFAULT_LIST_LIMIT = 50
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(9)}"
+
+
+def _iso(value) -> str | None:
+    return value.isoformat() + "Z" if value else None
+
+
+# --------------------------------------------------------------------------
+# 就诊人范围（A 阶段：仅本人与本人代建的档案）
+# --------------------------------------------------------------------------
+
+
+def _scope_patient(db: Session, viewer: User, patient_ref: str) -> PatientProfile:
+    """解析并校验当前账号能否把会话绑定到该就诊人。
+
+    A 阶段只放行两种关系：
+    - 本人档案（`self_user_id == viewer.id`）；
+    - 本人代建的档案（`owner_user_id == viewer.id`）。
+
+    家属即使持有 `HEALTH_VIEW` 也不放行——AI 资料范围在 B 阶段单独授权；
+    陪诊师/管理员不属于以上任一关系，自然被拒绝。
+    """
+    profile = resolve_patient(db, viewer, patient_ref)
+    if profile.status != PROFILE_ACTIVE:
+        raise ApiError(409, "该就诊人档案待确认，暂不可用")
+    if profile.self_user_id == viewer.id or profile.owner_user_id == viewer.id:
+        return profile
+    raise ApiError(403, "AI 会话暂仅支持本人及本人代建的档案")
+
+
+def _conversation_for(
+    db: Session, viewer: User, conversation_id: str, *, allow_archived: bool = False
+) -> AiConversation:
+    """按归属+患者范围取会话；不区分"不存在"与"他人会话"，避免探测。"""
+    conversation = db.get(AiConversation, conversation_id)
+    if conversation is None or conversation.user_id != viewer.id:
+        raise ApiError(404, "会话不存在")
+    if conversation.status == CONV_DELETED:
+        raise ApiError(404, "会话不存在")
+    if conversation.status == CONV_ARCHIVED and not allow_archived:
+        raise ApiError(409, "会话已归档，请新建会话")
+    # 每次实时重算患者范围：解绑/换关系后旧会话立即失去访问权
+    profile = _scope_patient(db, viewer, conversation.patient_id)
+    if profile.id != conversation.patient_id:
+        # 会话绑定的就诊人与实际解析结果不一致（脏数据或被改写）
+        raise ApiError(409, "患者上下文不一致，请新建会话")
+    return conversation
+
+
+# --------------------------------------------------------------------------
+# 序列化
+# --------------------------------------------------------------------------
+
+
+def serialize_conversation(conversation: AiConversation) -> dict:
+    return {
+        "id": conversation.id,
+        "patientId": conversation.patient_id,
+        "title": conversation.title,
+        "status": conversation.status,
+        "contextEnabled": bool(conversation.context_enabled),
+        "lastMessageAt": _iso(conversation.last_message_at),
+        "createdAt": _iso(conversation.created_at),
+        "updatedAt": _iso(conversation.updated_at),
+    }
+
+
+def serialize_message(message: AiMessage) -> dict:
+    return {
+        "id": message.id,
+        "conversationId": message.conversation_id,
+        "role": message.role,
+        "content": message.content,
+        "status": message.status,
+        "safetyLabel": message.safety_label,
+        "clientMessageId": message.client_message_id,
+        "usedContext": bool(message.used_context),
+        "errorClass": message.error_class,
+        "model": message.model,
+        "createdAt": _iso(message.created_at),
+    }
+
+
+# --------------------------------------------------------------------------
+# 会话
+# --------------------------------------------------------------------------
+
+
+def create_conversation(db: Session, viewer: User, payload) -> dict:
+    profile = _scope_patient(db, viewer, payload.patient_id or "self")
+    title = (payload.title or "").strip()[:80]
+    moment = utcnow()
+    conversation = AiConversation(
+        id=_new_id("conv"),
+        user_id=viewer.id,
+        patient_id=profile.id,
+        title=title,
+        status=CONV_ACTIVE,
+        context_enabled=False,
+        context_code="",
+        created_at=moment,
+        updated_at=moment,
+    )
+    db.add(conversation)
+    db.commit()
+    return serialize_conversation(conversation)
+
+
+def list_conversations(db: Session, viewer: User, status: str = CONV_ACTIVE, limit: int = 0) -> list[dict]:
+    status = (status or CONV_ACTIVE).upper()
+    if status not in (CONV_ACTIVE, CONV_ARCHIVED):
+        raise ApiError(422, "status 只能是 ACTIVE 或 ARCHIVED")
+    size = min(limit or DEFAULT_LIST_LIMIT, DEFAULT_LIST_LIMIT)
+    rows = db.scalars(
+        select(AiConversation)
+        .where(
+            AiConversation.user_id == viewer.id,
+            AiConversation.status == status,
+        )
+        .order_by(AiConversation.last_message_at.desc(), AiConversation.created_at.desc())
+        .limit(size)
+    ).all()
+    return [serialize_conversation(row) for row in rows]
+
+
+def get_conversation(db: Session, viewer: User, conversation_id: str) -> dict:
+    conversation = _conversation_for(db, viewer, conversation_id, allow_archived=True)
+    return serialize_conversation(conversation)
+
+
+def archive_conversation(db: Session, viewer: User, conversation_id: str) -> dict:
+    conversation = _conversation_for(db, viewer, conversation_id, allow_archived=True)
+    if conversation.status == CONV_ACTIVE:
+        conversation.status = CONV_ARCHIVED
+        conversation.archived_at = utcnow()
+        db.commit()
+    return serialize_conversation(conversation)
+
+
+def delete_conversation(db: Session, viewer: User, conversation_id: str) -> dict:
+    """软删除：不物理删除，保留审计溯源；列表不再返回。"""
+    conversation = _conversation_for(db, viewer, conversation_id, allow_archived=True)
+    if conversation.status != CONV_DELETED:
+        conversation.status = CONV_DELETED
+        conversation.archived_at = conversation.archived_at or utcnow()
+        db.commit()
+    return {"id": conversation.id, "status": conversation.status}
+
+
+# --------------------------------------------------------------------------
+# 消息
+# --------------------------------------------------------------------------
+
+
+def list_messages(
+    db: Session, viewer: User, conversation_id: str, before_id: str = "", limit: int = 0
+) -> list[dict]:
+    conversation = _conversation_for(db, viewer, conversation_id, allow_archived=True)
+    size = min(limit or DEFAULT_LIST_LIMIT, DEFAULT_LIST_LIMIT)
+    stmt = select(AiMessage).where(AiMessage.conversation_id == conversation.id)
+    if before_id:
+        anchor = db.get(AiMessage, before_id)
+        if anchor is None or anchor.conversation_id != conversation.id:
+            raise ApiError(422, "before 参数无效")
+        stmt = stmt.where(AiMessage.created_at < anchor.created_at)
+    rows = db.scalars(stmt.order_by(AiMessage.created_at.desc()).limit(size)).all()
+    return [serialize_message(row) for row in reversed(rows)]
+
+
+def _history_for_upstream(db: Session, conversation_id: str) -> list[dict]:
+    """服务端自行构建多轮上下文，不信任客户端上传的历史。"""
+    rows = db.scalars(
+        select(AiMessage)
+        .where(
+            AiMessage.conversation_id == conversation_id,
+            AiMessage.role.in_((MSG_USER, MSG_ASSISTANT)),
+            AiMessage.status.in_((MSG_COMPLETED,)),
+        )
+        .order_by(AiMessage.created_at.desc())
+        .limit(MAX_CONTEXT_MESSAGES * 3)
+    ).all()
+    picked: list[dict] = []
+    total = 0
+    for row in rows:
+        content = (row.content or "").strip()
+        if not content:
+            continue
+        cost = len(content.encode("utf-8"))
+        if total + cost > MAX_CONTEXT_BYTES:
+            break
+        picked.append({"role": row.role, "content": content})
+        total += cost
+        if len(picked) >= MAX_CONTEXT_MESSAGES:
+            break
+    return list(reversed(picked))
+
+
+def _replay(db: Session, conversation: AiConversation, user_message: AiMessage) -> dict:
+    """幂等返回：已有同一 clientMessageId 的消息时，不再调用模型。"""
+    assistant = db.scalar(
+        select(AiMessage)
+        .where(
+            AiMessage.conversation_id == conversation.id,
+            AiMessage.role == MSG_ASSISTANT,
+            AiMessage.created_at >= user_message.created_at,
+            AiMessage.id != user_message.id,
+        )
+        .order_by(AiMessage.created_at.asc())
+        .limit(1)
+    )
+    return {
+        "userMessage": serialize_message(user_message),
+        "assistantMessage": serialize_message(assistant) if assistant else None,
+        "usedContext": False,
+        "contextRefs": [],
+        "contextReason": CONTEXT_REASON_NOT_ENABLED,
+        "replayed": True,
+    }
+
+
+def _classify_error(exc: Exception) -> tuple[str, int, str]:
+    if isinstance(exc, httpx.TimeoutException):
+        return "UPSTREAM_TIMEOUT", 504, "AI 服务超时，请稍后重试"
+    message = str(exc)
+    if "未配置" in message:
+        return "NOT_CONFIGURED", 503, "AI 服务暂未配置"
+    if "未返回有效回复" in message:
+        return "EMPTY_REPLY", 502, "AI 服务返回内容为空"
+    return "UPSTREAM_ERROR", 502, "AI 服务调用失败"
+
+
+def _record_failure(
+    db: Session, conversation: AiConversation, error_class: str, duration_ms: int
+) -> AiMessage:
+    """失败也落一条 FAILED 消息（content 为空），便于追踪与重试。"""
+    moment = utcnow()
+    message = AiMessage(
+        id=_new_id("aimsg"),
+        conversation_id=conversation.id,
+        role=MSG_ASSISTANT,
+        content="",
+        status=MSG_FAILED,
+        client_message_id="srv_" + _new_id("m"),
+        used_context=False,
+        error_class=error_class,
+        duration_ms=duration_ms,
+        created_at=moment,
+    )
+    db.add(message)
+    conversation.last_message_at = moment
+    conversation.updated_at = moment
+    db.commit()
+    return message
+
+
+def send_message(
+    db: Session,
+    viewer: User,
+    conversation_id: str,
+    payload,
+    provider: AiProvider,
+) -> dict:
+    conversation = _conversation_for(db, viewer, conversation_id)
+    content = (payload.content or "").strip()
+    if not content:
+        raise ApiError(422, "消息内容不能为空")
+    if utf16_length(content) > MAX_USER_CHARS:
+        raise ApiError(422, "消息内容不能超过 1000 字")
+
+    client_message_id = (payload.client_message_id or "").strip()[:64]
+    if client_message_id:
+        existing = db.scalar(
+            select(AiMessage).where(
+                AiMessage.conversation_id == conversation.id,
+                AiMessage.client_message_id == client_message_id,
+            )
+        )
+        if existing is not None:
+            return _replay(db, conversation, existing)
+    else:
+        # 服务端补一个幂等键，保证唯一键不会因空串冲突
+        client_message_id = "cli_" + secrets.token_hex(9)
+
+    # 同一会话同时只允许一条消息在生成（MySQL 走具名锁，SQLite 单进程放行）
+    with locks.named_lock("ai_conv_" + conversation.id, timeout_seconds=1) as acquired:
+        if not acquired:
+            raise ApiError(409, "上一条消息仍在生成中，请稍后再试")
+
+        check_rate(db, viewer.id, "ai_message", 10)
+
+        moment = utcnow()
+        user_message = AiMessage(
+            id=_new_id("aimsg"),
+            conversation_id=conversation.id,
+            role=MSG_USER,
+            content=content,
+            status=MSG_COMPLETED,
+            client_message_id=client_message_id,
+            used_context=False,
+            created_at=moment,
+        )
+        db.add(user_message)
+        if not conversation.title:
+            conversation.title = content[:40]
+        conversation.last_message_at = moment
+        conversation.updated_at = moment
+        db.commit()
+
+        history = _history_for_upstream(db, conversation.id)
+        if not history or history[-1]["role"] != MSG_USER:
+            history.append({"role": MSG_USER, "content": content})
+        upstream = [{"role": "system", "content": SYSTEM_PROMPT}, *history[-MAX_CONTEXT_MESSAGES:]]
+
+        started = time.monotonic()
+        try:
+            reply = provider.reply(upstream)
+        except ApiError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 统一转成业务错误
+            error_class, status, message = _classify_error(exc)
+            _record_failure(db, conversation, error_class, int((time.monotonic() - started) * 1000))
+            raise ApiError(status, message) from exc
+
+        duration_ms = int((time.monotonic() - started) * 1000)
+        reply = (reply or "").strip()
+        if not reply or utf16_length(reply) > MAX_REPLY_CHARS:
+            error_class = "EMPTY_REPLY" if not reply else "UPSTREAM_ERROR"
+            _record_failure(db, conversation, error_class, duration_ms)
+            raise ApiError(502, "AI 服务返回内容无效")
+
+        assistant = AiMessage(
+            id=_new_id("aimsg"),
+            conversation_id=conversation.id,
+            role=MSG_ASSISTANT,
+            content=reply,
+            status=MSG_COMPLETED,
+            client_message_id="srv_" + _new_id("m"),
+            used_context=False,
+            model="",
+            duration_ms=duration_ms,
+            created_at=utcnow(),
+        )
+        db.add(assistant)
+        conversation.last_message_at = assistant.created_at
+        conversation.updated_at = assistant.created_at
+        db.commit()
+
+    return {
+        "userMessage": serialize_message(user_message),
+        "assistantMessage": serialize_message(assistant),
+        "usedContext": False,
+        "contextRefs": [],
+        "contextReason": CONTEXT_REASON_NOT_ENABLED,
+        "replayed": False,
+    }

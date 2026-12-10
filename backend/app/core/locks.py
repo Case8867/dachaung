@@ -19,33 +19,45 @@ LOCK_NAME = "ancheng_jobs_tick"
 
 
 @contextmanager
-def provider_lock(guide_id: str, timeout_seconds: int = 5):
-    """按陪诊师串行化接单：避免同一人被并发分配多单。
+def named_lock(name: str, timeout_seconds: int = 5):
+    """通用具名互斥锁：MySQL 走 `GET_LOCK`，SQLite 单进程直接放行。
 
-    SQLite 单进程不需要；MySQL 用连接级 GET_LOCK。
+    用于按业务对象串行化（例如同一 AI 会话同时只允许一条消息在生成）。
+    拿不到锁时 `yield False`，由调用方返回 409。
     """
     settings = get_settings()
     if not settings.database_url.startswith("mysql"):
+        # SQLite 仅本地/测试使用，单进程；不假装有分布式锁
         yield True
         return
-    name = ("ancheng_provider_" + (guide_id or "unknown"))[:64]
+    key = ("ancheng_" + (name or "unknown"))[:64]
     conn = engine.connect()
     acquired = False
     try:
         acquired = bool(
             conn.execute(
                 text("SELECT GET_LOCK(:name, :timeout)"),
-                {"name": name, "timeout": timeout_seconds},
+                {"name": key, "timeout": timeout_seconds},
             ).scalar()
         )
         yield acquired
     finally:
         if acquired:
             try:
-                conn.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": name})
-            except Exception:  # noqa: BLE001
+                conn.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": key})
+            except Exception:  # noqa: BLE001 - 释放失败不应掩盖主流程
                 pass
         conn.close()
+
+
+@contextmanager
+def provider_lock(guide_id: str, timeout_seconds: int = 5):
+    """按陪诊师串行化接单：避免同一人被并发分配多单。
+
+    SQLite 单进程不需要；MySQL 用连接级 GET_LOCK。
+    """
+    with named_lock("provider_" + (guide_id or "unknown"), timeout_seconds) as acquired:
+        yield acquired
 
 
 @contextmanager
