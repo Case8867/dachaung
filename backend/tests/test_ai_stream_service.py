@@ -204,3 +204,57 @@ def test_stream_unauthorized_use_context_rejected_before_model(client, token):
     finally:
         app.dependency_overrides.clear()
     assert response.status_code in (403, 404)
+
+
+def test_stream_concurrent_distinct_messages_keep_pairing(client, token):
+    """真实线程并发同一会话不同消息：无半截 COMPLETED，配对完整。"""
+    import threading
+    from types import SimpleNamespace
+
+    from app.core.database import SessionLocal as SL
+    from app.models import AiConversation
+    from app.services import ai_service
+
+    provider = StreamProvider(("A", "B"))
+    cid = conv_id(client, token)
+    errors = []
+
+    def worker(i):
+        try:
+            with SL() as db:
+                user = db.get(User, "usr_c4")
+                conv = db.get(AiConversation, cid)
+                payload = SimpleNamespace(
+                    content=f"问题{i}", client_message_id=f"sse-c{i}", use_context=False
+                )
+                events = list(
+                    ai_service.stream_message_events(db, user, conv.id, payload, provider)
+                )
+                if not any(e["type"] == "done" for e in events):
+                    errors.append(f"missing done for {i}")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{i}: {type(exc).__name__}: {exc}")
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert errors == [], errors
+    with SL() as db:
+        users = db.scalars(
+            select(AiMessage).where(
+                AiMessage.conversation_id == cid, AiMessage.role == "user"
+            )
+        ).all()
+        assistants = db.scalars(
+            select(AiMessage).where(
+                AiMessage.conversation_id == cid, AiMessage.role == "assistant"
+            )
+        ).all()
+    assert len(users) == len(assistants) == 3
+    assert {m.client_message_id for m in users} == {"sse-c0", "sse-c1", "sse-c2"}
+    for msg in assistants:
+        assert msg.status == "COMPLETED"
+        assert msg.content == "AB"
