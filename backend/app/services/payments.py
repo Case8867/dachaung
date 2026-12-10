@@ -24,6 +24,7 @@ from app.models import Order, OrderEvent, Refund, User
 from app.models import payment as pay
 from app.models.payment import REFUND_FAILED, REFUND_REQUESTED
 from app.services import payment_channel
+from app.services.order_state import transition, try_transition
 
 
 def _channel():
@@ -229,10 +230,16 @@ def _mark_paid(db: Session, payment: pay.PaymentOrder, order: Order) -> None:
 
         apply_upgrade(db, order, payment.amount_cents)
         return
-    order.payment_status = pay.PAYMENT_PAID
-    order.paid_at = payment.paid_at
     if order.status == states.ORDER_WAIT_PAYMENT:
-        order.status = states.ORDER_WAIT_SERVICE
+        transition(
+            db,
+            order,
+            states.ORDER_WAIT_SERVICE,
+            values={
+                "payment_status": pay.PAYMENT_PAID,
+                "paid_at": payment.paid_at,
+            },
+        )
         db.add(
             OrderEvent(
                 id=new_id("event"),
@@ -243,6 +250,10 @@ def _mark_paid(db: Session, payment: pay.PaymentOrder, order: Order) -> None:
                 source="system",
             )
         )
+    else:
+        # 迟到支付/已关闭订单：只落支付状态，不改主状态（后续转退款）
+        order.payment_status = pay.PAYMENT_PAID
+        order.paid_at = payment.paid_at
     pending_request = db.scalar(
         select(pay.FamilyPaymentRequest).where(
             pay.FamilyPaymentRequest.order_id == order.id,
@@ -435,16 +446,14 @@ def close_expired_orders(db: Session, now=None) -> int:
     closed = 0
     for order in rows:
         # 条件更新：与支付回调并发时，只有仍在"待支付且未付"的订单会被关闭
-        result = db.execute(
-            update(Order)
-            .where(
-                Order.id == order.id,
-                Order.status == states.ORDER_WAIT_PAYMENT,
-                Order.payment_status != pay.PAYMENT_PAID,
-            )
-            .values(status=states.ORDER_CANCELLED, settlement_status="CLOSED_UNPAID")
-        )
-        if result.rowcount != 1:
+        if not try_transition(
+            db,
+            order,
+            states.ORDER_CANCELLED,
+            allowed_from=(states.ORDER_WAIT_PAYMENT,),
+            extra_conditions=(Order.payment_status != pay.PAYMENT_PAID,),
+            values={"settlement_status": "CLOSED_UNPAID"},
+        ):
             continue
         closed += 1
         db.add(

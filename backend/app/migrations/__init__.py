@@ -13,6 +13,7 @@ from app.migrations import (  # noqa: F401
     v0010_infra_tables,
     v0011_storage_migrations,
     v0012_map_coordinates,
+    v0013_consistency_fixes,
 )
 
 __all__ = [
@@ -28,4 +29,5 @@ __all__ = [
     "v0010_infra_tables",
     "v0011_storage_migrations",
     "v0012_map_coordinates",
+    "v0013_consistency_fixes",
 ]

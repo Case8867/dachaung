@@ -17,6 +17,7 @@ from app.models import Order, OrderComplaint, OrderEvent, User
 from app.models import payment as pay
 from app.models.fulfillment import COMPLAINT_PENDING
 from app.services import payments
+from app.services.order_state import transition
 
 STAGE_NOT_STARTED = "PROVIDER_NOT_DEPARTED"
 STAGE_DEPARTED = "PROVIDER_DEPARTED"
@@ -63,21 +64,42 @@ def cancel(db: Session, viewer: User, order_id: str, reason: str) -> Order:
         raise ApiError(409, "当前订单状态不允许取消")
 
     stage = _stage(db, order)
-    order.cancel_stage = stage
+    prev_status = order.status
     paid = order.payment_status == pay.PAYMENT_PAID
+    cancellable = (
+        states.ORDER_WAIT_PROVIDER,
+        states.ORDER_WAIT_PAYMENT,
+        states.ORDER_WAIT_SERVICE,
+        states.ORDER_IN_SERVICE,
+    )
 
     if not paid:
-        order.status = states.ORDER_CANCELLED
-        order.settlement_status = "CANCELLED_UNPAID"
+        transition(
+            db,
+            order,
+            states.ORDER_CANCELLED,
+            allowed_from=cancellable,
+            actor_role="user",
+            values={"settlement_status": "CANCELLED_UNPAID", "cancel_stage": stage},
+        )
         add_event(db, order, "订单已取消：" + (reason or "用户取消"), "order_cancelled", viewer)
         db.commit()
         return order
 
     if stage == STAGE_NOT_STARTED:
         refund = payments.refund_order(db, order, order.amount_cents, reason or "用户取消")
-        order.status = states.ORDER_CANCELLED
-        order.refund_cents = refund.amount_cents if refund else order.amount_cents
-        order.settlement_status = "REFUNDED"
+        transition(
+            db,
+            order,
+            states.ORDER_CANCELLED,
+            allowed_from=cancellable,
+            actor_role="user",
+            values={
+                "refund_cents": refund.amount_cents if refund else order.amount_cents,
+                "settlement_status": "REFUNDED",
+                "cancel_stage": stage,
+            },
+        )
         add_event(
             db,
             order,
@@ -89,9 +111,18 @@ def cancel(db: Session, viewer: User, order_id: str, reason: str) -> Order:
         return order
 
     # 已出发/已到达/服务中：补偿金额待配置，转售后由客服核定
-    order.status = states.ORDER_AFTERSALE
-    order.settlement_status = "REFUND_PENDING_MANUAL"
-    order.cancel_stage = stage
+    transition(
+        db,
+        order,
+        states.ORDER_AFTERSALE,
+        allowed_from=cancellable,
+        actor_role="user",
+        values={
+            "settlement_status": "REFUND_PENDING_MANUAL",
+            "cancel_stage": stage,
+            "pre_aftersale_status": prev_status,
+        },
+    )
     add_event(
         db,
         order,
@@ -155,10 +186,18 @@ def create_complaint(db: Session, viewer: User, order_id: str, payload: dict) ->
         status=COMPLAINT_PENDING,
     )
     db.add(complaint)
-    order.status = states.ORDER_AFTERSALE
-    # 争议订单暂停结算，处理完成后再按结果结算
-    if order.settlement_status.startswith("SETTLEMENT"):
-        order.settlement_status = "PAUSED_DISPUTE"
+    prev_status = order.status
+    # 争议订单暂停结算；处理完成后按结果恢复或终止（见 admin.resolve_complaint）
+    transition(
+        db,
+        order,
+        states.ORDER_AFTERSALE,
+        actor_role="user",
+        values={
+            "pre_aftersale_status": prev_status,
+            "settlement_status": "PAUSED_DISPUTE",
+        },
+    )
     add_event(
         db,
         order,

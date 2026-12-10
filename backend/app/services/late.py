@@ -18,6 +18,7 @@ from app.core.security import new_id, utcnow
 from app.models import Message, Order, User
 from app.models.payment import ProviderAssignment
 from app.services.aftersale import add_event
+from app.services.order_state import transition, try_transition
 
 STAGE_MINUTES = {1: 10, 2: 15, 3: 30}
 REMATCH_WAIT_MINUTES = 15
@@ -146,12 +147,20 @@ def rematch(db: Session, viewer: User, order_id: str) -> Order:
         assignment.status = "released"
         assignment.released_at = utcnow()
         assignment.change_reason = "用户因迟到申请重新匹配"
-    order.status = states.ORDER_WAIT_PROVIDER
-    order.guide_id = ""
-    order.guide_name = ""
-    order.provider_pick_mode = "platform"
-    order.rematch_at = utcnow()
-    order.late_stage = 0
+    transition(
+        db,
+        order,
+        states.ORDER_WAIT_PROVIDER,
+        allowed_from=(states.ORDER_WAIT_SERVICE, states.ORDER_IN_SERVICE),
+        actor_role="user",
+        values={
+            "guide_id": "",
+            "guide_name": "",
+            "provider_pick_mode": "platform",
+            "rematch_at": utcnow(),
+            "late_stage": 0,
+        },
+    )
     add_event(
         db,
         order,
@@ -175,10 +184,20 @@ def rematch_timeouts(db: Session, now=None) -> int:
             Order.cs_handoff_at.is_(None),
         )
     ).all()
+    handled = 0
     for order in rows:
-        order.status = states.ORDER_AFTERSALE
-        order.cs_handoff_at = moment
-        order.settlement_status = order.settlement_status or "REMATCH_CS_HANDOFF"
+        if not try_transition(
+            db,
+            order,
+            states.ORDER_AFTERSALE,
+            allowed_from=(states.ORDER_WAIT_PROVIDER,),
+            values={
+                "cs_handoff_at": moment,
+                "settlement_status": order.settlement_status or "REMATCH_CS_HANDOFF",
+            },
+        ):
+            continue
+        handled += 1
         add_event(
             db,
             order,
@@ -186,9 +205,9 @@ def rematch_timeouts(db: Session, now=None) -> int:
             "rematch_cs_handoff",
             None,
         )
-    if rows:
+    if handled:
         db.commit()
-    return len(rows)
+    return handled
 
 
 def release_assignment_on_cancel(db: Session, order: Order, reason: str) -> None:

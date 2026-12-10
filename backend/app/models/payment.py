@@ -121,6 +121,8 @@ class ProviderSettlement(Base):
     commission_cents: Mapped[int] = mapped_column(Integer, default=0)
     net_cents: Mapped[int] = mapped_column(Integer, default=0)
     commission_rule_id: Mapped[str] = mapped_column(String(48), default="")
+    # 已生效退款累计额（用于按"已支付−已退"重算可结算金额，M7.2.5）
+    refunded_cents: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # 账本状态：INITIATED（应付）→ SETTLED（已入账）/ CANCELLED；不代表真实到账
     status: Mapped[str] = mapped_column(String(24), default="INITIATED", index=True)
     # 实际出款：UNPAID → PAID（必须记录凭证号/渠道/时间）

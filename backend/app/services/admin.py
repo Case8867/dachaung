@@ -35,6 +35,7 @@ from app.models import payment as pay
 from app.models.admin_ops import REPLACEMENT_CONFIRMED, REPLACEMENT_PENDING, REPLACEMENT_REJECTED
 from app.models.fulfillment import COMPLAINT_REJECTED, COMPLAINT_RESOLVED
 from app.services import payments
+from app.services.order_state import transition
 
 SETTLEMENT_STATUSES = ("INITIATED", "SETTLED", "CANCELLED")
 
@@ -487,6 +488,43 @@ def resolve_complaint(
     result = str(payload.get("result") or "").strip()
     if len(result) < 5:
         raise ApiError(422, "请填写处理结论")
+    order = db.get(Order, complaint.order_id)
+    outcome = str(payload.get("orderOutcome") or "resume").lower()
+    if outcome not in ("cancel", "complete", "resume"):
+        raise ApiError(422, "orderOutcome 只能是 cancel/complete/resume")
+
+    if order is not None and order.status == states.ORDER_AFTERSALE:
+        pre = order.pre_aftersale_status or states.ORDER_COMPLETED
+        if outcome == "cancel":
+            # 取消必须已完成退款（或本就不涉款），避免"订单取消但钱没退"
+            if order.payment_status not in (pay.PAYMENT_UNPAID, pay.PAYMENT_REFUNDED):
+                raise ApiError(409, "请先完成退款再以取消结案")
+            target = states.ORDER_CANCELLED
+            unblock = "REFUNDED"
+        elif outcome == "complete":
+            target = states.ORDER_COMPLETED
+            existing = db.scalar(
+                select(ProviderSettlement).where(ProviderSettlement.order_id == order.id)
+            )
+            unblock = "SETTLEMENT_INITIATED" if existing else ""
+        else:
+            target = pre if pre != states.ORDER_AFTERSALE else states.ORDER_COMPLETED
+            unblock = ""
+            if target == states.ORDER_COMPLETED:
+                existing = db.scalar(
+                    select(ProviderSettlement).where(ProviderSettlement.order_id == order.id)
+                )
+                unblock = "SETTLEMENT_INITIATED" if existing else ""
+        if target != order.status:
+            transition(
+                db,
+                order,
+                target,
+                allowed_from=(states.ORDER_AFTERSALE,),
+                actor_role="staff",
+                values={"settlement_status": unblock},
+            )
+
     complaint.status = status
     complaint.result = result[:500]
     complaint.handler_id = viewer.id
@@ -546,11 +584,21 @@ def manual_refund(db: Session, viewer: User, order_id: str, payload: dict) -> di
 
     refund = payments.refund_order(db, order, amount, reason)
     order.refund_cents = (order.refund_cents or 0) + amount
-    if order.status == "AFTERSALE":
-        order.status = "CANCELLED" if amount >= paid else order.status
-    order.settlement_status = "REFUNDED" if amount >= paid - refunded else "PARTIALLY_REFUNDED"
-    if order.status == "AFTERSALE" and order.settlement_status.startswith("PAUSED"):
-        order.settlement_status = "RESOLVED"
+    total_refunded = refunded + amount
+    if total_refunded >= paid:
+        if order.status == states.ORDER_AFTERSALE:
+            transition(
+                db,
+                order,
+                states.ORDER_CANCELLED,
+                allowed_from=(states.ORDER_AFTERSALE,),
+                actor_role="staff",
+                values={"settlement_status": "REFUNDED"},
+            )
+        else:
+            order.settlement_status = "REFUNDED"
+    else:
+        order.settlement_status = "PARTIALLY_REFUNDED"
     write_audit(
         db,
         viewer,

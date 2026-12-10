@@ -23,6 +23,7 @@ from app.services.directory import get_doctor, get_guide, get_hospital, serializ
 from app.services.patients import require_patient
 from app.services.pricing import quote
 from app.services.provider import optional_approved_guide
+from app.services.order_state import transition, try_transition
 
 EVENT_TITLES = {
     "到达医院": "陪诊师已到达医院",
@@ -336,26 +337,25 @@ def accept_order(db: Session, viewer: User, order_id: str) -> Order:
     now = utcnow()
     # 重新匹配的订单可能已经付过款：接单后直接进入待履约，不再要求二次支付
     already_paid = order.payment_status == pay.PAYMENT_PAID
-    result = db.execute(
-        update(Order)
-        .where(Order.id == order_id, Order.status == states.ORDER_WAIT_PROVIDER)
-        .values(
-            status=states.ORDER_WAIT_SERVICE if already_paid else states.ORDER_WAIT_PAYMENT,
-            guide_id=viewer.guide_id,
-            guide_name=guide["name"],
-            accept_at=now,
-            pay_deadline_at=(
+    target = states.ORDER_WAIT_SERVICE if already_paid else states.ORDER_WAIT_PAYMENT
+    transition(
+        db,
+        order,
+        target,
+        allowed_from=(states.ORDER_WAIT_PROVIDER,),
+        actor_role="guide",
+        values={
+            "guide_id": viewer.guide_id,
+            "guide_name": guide["name"],
+            "accept_at": now,
+            "pay_deadline_at": (
                 None
                 if already_paid
                 else now + timedelta(minutes=settings.order_pay_window_minutes)
             ),
-            rematch_at=None,
-            updated_at=now,
-        )
+            "rematch_at": None,
+        },
     )
-    if result.rowcount != 1:
-        raise ApiError(409, "订单已被接单，请刷新后重试")
-    order = db.get(Order, order_id)
     db.add(
         ProviderAssignment(
             id=new_id("assign"),
@@ -441,14 +441,11 @@ def add_order_event_record(
         new_status = states.ORDER_PENDING_CONFIRM
         started = order.service_started_at
 
-    values = {"status": new_status, "updated_at": utcnow()}
-    if title == "到达医院":
-        values["service_started_at"] = started
-    result = db.execute(
-        update(Order).where(Order.id == order_id, Order.status == order.status).values(**values)
-    )
-    if result.rowcount != 1:
-        raise ApiError(409, "订单状态已变化，请刷新后重试")
+    if new_status != order.status:
+        values = {}
+        if title == "到达医院":
+            values["service_started_at"] = started
+        transition(db, order, new_status, values=values or None)
     add_order_event(
         db,
         order,
@@ -477,14 +474,15 @@ def confirm_completion(db: Session, viewer: User, order_id: str) -> Order:
         raise ApiError(403, "仅下单人可确认完成")
     if order.status != states.ORDER_PENDING_CONFIRM:
         raise ApiError(409, "当前订单状态无需确认")
-    result = db.execute(
-        update(Order)
-        .where(Order.id == order_id, Order.status == states.ORDER_PENDING_CONFIRM)
-        .values(status=states.ORDER_COMPLETED, completed_at=utcnow(), updated_at=utcnow())
+    now = utcnow()
+    transition(
+        db,
+        order,
+        states.ORDER_COMPLETED,
+        allowed_from=(states.ORDER_PENDING_CONFIRM,),
+        actor_role="user",
+        values={"completed_at": now},
     )
-    if result.rowcount != 1:
-        raise ApiError(409, "订单状态已变化，请刷新后重试")
-    order = db.get(Order, order_id)
     settlement.settle_on_completion(db, order)
     add_order_event(
         db,
@@ -521,14 +519,14 @@ def auto_confirm_completions(db: Session, now=None) -> int:
         if submitted is None or submitted > deadline:
             continue
         # 条件更新：用户同时点"确认完成"时，只有一个事务能完成订单
-        result = db.execute(
-            update(Order)
-            .where(Order.id == order.id, Order.status == states.ORDER_PENDING_CONFIRM)
-            .values(status=states.ORDER_COMPLETED, completed_at=moment, updated_at=moment)
-        )
-        if result.rowcount != 1:
+        if not try_transition(
+            db,
+            order,
+            states.ORDER_COMPLETED,
+            allowed_from=(states.ORDER_PENDING_CONFIRM,),
+            values={"completed_at": moment},
+        ):
             continue
-        db.refresh(order)
         settlement.settle_on_completion(db, order)
         add_order_event(
             db,
