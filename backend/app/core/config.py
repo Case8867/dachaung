@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     cors_origins: str = "*"
 
     # 交易与履约（手册 §8.3、§8.4、§10.3、§21.1）
+    # 调试登录（device:/mock-guide）开关：默认关闭，仅开发环境显式开启时生效
+    debug_login_enabled: bool = False
     payment_channel: str = "mock"
     wechat_pay_mch_id: str = ""
     wechat_pay_api_v3_key: str = ""
@@ -122,6 +124,8 @@ class Settings(BaseSettings):
             raise ValueError("生产环境禁止使用 console 短信通道")
         if self.payment_channel != "wechat":
             raise ValueError("生产环境必须使用微信支付通道")
+        if self.debug_login_enabled:
+            raise ValueError("生产环境禁止开启调试登录")
         if self.storage_backend != "s3" or not self.s3_bucket:
             raise ValueError("生产环境必须使用 S3 兼容私有对象存储并配置 S3_BUCKET")
         if not self.backup_dir:

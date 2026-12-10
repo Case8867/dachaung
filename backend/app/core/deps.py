@@ -23,6 +23,19 @@ def get_current_user(
     return current_user(db, credentials.credentials)
 
 
+def get_optional_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User | None:
+    """第三方支付回调等匿名入口使用：有凭证则解析，无凭证返回 None。"""
+    if not credentials or not credentials.credentials:
+        return None
+    try:
+        return current_user(db, credentials.credentials)
+    except ApiError:
+        return None
+
+
 def require_staff(*roles: str):
     """后台接口依赖：要求账号带 staff_role，且属于允许的岗位。"""
     allowed = set(roles)

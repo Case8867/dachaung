@@ -76,16 +76,21 @@ def wechat_login(db: Session, code: str) -> LoginSession:
     if not code or len(code) > 256:
         raise ApiError(422, "登录凭据无效")
 
-    if code in MOCK_ROLES:
-        role = MOCK_ROLES[code]
-        openid = "mock:" + role
-    elif code.startswith(DEVICE_PREFIX):
-        # 调试阶段：以设备标识作为稳定 openid，建立普通用户游客账号
-        device_id = code[len(DEVICE_PREFIX):].strip()
-        if not device_id:
-            raise ApiError(422, "设备标识无效")
-        openid = "device:" + device_id
-        role = "user"
+    if code in MOCK_ROLES or code.startswith(DEVICE_PREFIX):
+        settings = get_settings()
+        # 调试身份只在开发/测试环境、且显式开启开关时可用；生产一律拒绝。
+        if settings.app_env == "production" or not settings.debug_login_enabled:
+            raise ApiError(403, "调试登录未开启")
+        if code in MOCK_ROLES:
+            role = MOCK_ROLES[code]
+            openid = "mock:" + role
+        else:
+            # 以设备标识作为稳定 openid，建立普通用户游客账号（角色固定为 user）
+            device_id = code[len(DEVICE_PREFIX):].strip()
+            if not device_id:
+                raise ApiError(422, "设备标识无效")
+            openid = "device:" + device_id
+            role = "user"
     else:
         openid = _resolve_openid(code)
         role = "user"

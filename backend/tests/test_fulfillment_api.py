@@ -153,7 +153,11 @@ def test_upgrade_quote_payment_and_settlement_gross(client: TestClient, actors: 
     assert payload["paymentType"] == "upgrade"
     assert payload["amountCents"] == 20000
 
-    callback = client.post(f"{BASE}/payments/callback/mock", json=payload["mockCallback"])
+    callback = client.post(
+        f"{BASE}/payments/callback/mock",
+        json=payload["mockCallback"],
+        headers=auth(actors["owner"]),
+    )
     assert callback.status_code == 200
 
     detail = client.get(f"{BASE}/orders/{order['id']}", headers=auth(actors["owner"])).json()["data"]

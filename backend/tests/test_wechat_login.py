@@ -1,4 +1,22 @@
+from types import SimpleNamespace
+
+import pytest
 from fastapi.testclient import TestClient
+
+from app.services import wechat_auth
+
+
+@pytest.fixture(autouse=True)
+def _enable_debug_login(monkeypatch):
+    """这些用例验证调试登录契约，显式开启开关（默认关闭见 test_debug_login_guard）。"""
+    stub = SimpleNamespace(
+        app_env="development",
+        debug_login_enabled=True,
+        session_ttl_seconds=7200,
+        wechat_app_id="",
+        wechat_app_secret="",
+    )
+    monkeypatch.setattr(wechat_auth, "get_settings", lambda: stub)
 
 
 def auth(token: str) -> dict:

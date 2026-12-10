@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import secrets
 
 from app.core.config import get_settings
@@ -17,23 +19,43 @@ from app.core.responses import ApiError
 class MockChannel:
     name = "mock"
 
+    @staticmethod
+    def sign(merchant_trade_no: str, trade_no: str, amount_cents: int, status: str) -> str:
+        """对本地 Mock 支付回调做 HMAC 签名，防止客户端伪造金额/交易号/状态。"""
+        secret = get_settings().record_signing_secret
+        message = f"{merchant_trade_no}|{trade_no}|{int(amount_cents)}|{status}".encode()
+        return hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
+
     def create_prepay(self, payment) -> dict:
-        # 开发/测试用：返回一个可直接提交的回调体，客户端调起"支付"后回传，
-        # 服务端仍然按真实回调流程验金额、幂等并迁移订单状态。
-        return {
-            "mock": True,
-            "payParams": None,
-            "mockCallback": {
-                "merchantTradeNo": payment.merchant_trade_no,
-                "tradeNo": "mocktrade-" + payment.id,
-                "amountCents": payment.amount_cents,
-                "status": "SUCCESS",
-                "verified": True,
-            },
+        # 开发/测试用：返回带服务端签名的回调体，客户端回传后仍走验签/幂等/状态迁移。
+        trade_no = "mocktrade-" + payment.id
+        body = {
+            "merchantTradeNo": payment.merchant_trade_no,
+            "tradeNo": trade_no,
+            "amountCents": payment.amount_cents,
+            "status": "SUCCESS",
+            "sign": self.sign(
+                payment.merchant_trade_no, trade_no, payment.amount_cents, "SUCCESS"
+            ),
         }
+        return {"mock": True, "payParams": None, "mockCallback": body}
 
     def verify_callback(self, payload: dict) -> bool:
-        return bool(payload.get("verified", True))
+        # 生产环境绝不允许 mock 通道
+        if get_settings().app_env == "production":
+            return False
+        merchant_trade_no = str(payload.get("merchantTradeNo") or "")
+        trade_no = str(payload.get("tradeNo") or "")
+        status = str(payload.get("status") or "SUCCESS").upper()
+        try:
+            amount_cents = int(payload.get("amountCents") or 0)
+        except (TypeError, ValueError):
+            return False
+        signature = str(payload.get("sign") or "")
+        if not merchant_trade_no or not trade_no or not signature:
+            return False
+        expected = self.sign(merchant_trade_no, trade_no, amount_cents, status)
+        return hmac.compare_digest(signature, expected)
 
     def refund(self, payment, amount_cents: int) -> dict:
         # mock 通道同步确认；真实通道应返回"处理中"，并以退款通知/查询结果为准

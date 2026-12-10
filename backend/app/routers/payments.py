@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import get_current_user
+from app.core.deps import get_current_user, get_optional_user
 from app.core.responses import ApiError, ok
 from app.models import User
 from app.schemas.orders import FamilyPaymentRequestInput
@@ -86,12 +86,16 @@ async def payment_callback(
     channel: str,
     request: Request,
     db: Session = Depends(get_db),
+    user: User | None = Depends(get_optional_user),
 ) -> dict:
-    """支付机构回调入口：验签、幂等、金额校验后由服务端决定订单状态。"""
+    """支付机构回调入口：验签、幂等、金额校验后由服务端决定订单状态。
+
+    Mock 通道额外要求登录身份与代付授权，避免匿名伪造支付成功。
+    """
     try:
         payload = await request.json()
     except Exception as exc:
         raise ApiError(422, "回调内容不是合法 JSON") from exc
     if not isinstance(payload, dict):
         raise ApiError(422, "回调内容格式无效")
-    return ok(payments.handle_callback(db, channel, payload))
+    return ok(payments.handle_callback(db, channel, payload, viewer=user))

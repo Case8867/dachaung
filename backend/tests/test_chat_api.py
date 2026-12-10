@@ -127,13 +127,8 @@ def test_chat_state_limits(client: TestClient, actors: dict):
     payment = paid.json()["data"]
     client.post(
         "/api/v1/payments/callback/mock",
-        json={
-            "merchantTradeNo": payment["merchantTradeNo"],
-            "tradeNo": "mocktrade-chat",
-            "amountCents": payment["amountCents"],
-            "status": "SUCCESS",
-            "verified": True,
-        },
+        json=payment["mockCallback"],
+        headers=auth(actors["owner"]),
     )
     for title in ("到达医院", "开始陪诊", "完成交接"):
         response = client.post(

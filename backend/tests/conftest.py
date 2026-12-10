@@ -35,6 +35,8 @@ os.environ.update(
         "PUBLIC_BASE_URL": "http://testserver",
         # 指定邀请有效期属于【待配置】项；测试显式配置后才会开放该功能
         "INVITE_TTL_MINUTES": "15",
+        # 测试默认关闭调试登录，避免受本机 .env 影响；需要时应显式 monkeypatch
+        "DEBUG_LOGIN_ENABLED": "false",
     }
 )
 from fastapi.testclient import TestClient  # noqa: E402

@@ -4,7 +4,7 @@ M2 之后订单不再是"接单即服务"，测试必须显式走支付；把这
 业务规则变化时只改一处。
 """
 
-import secrets
+import secrets  # noqa: F401  # kept for callers importing from tests.support
 from datetime import timedelta
 
 from fastapi.testclient import TestClient
@@ -98,15 +98,11 @@ def pay(
         response = client.post(f"{BASE}/orders/{order_id}/payments", headers=auth(token))
     assert response.status_code == 200, response.text
     payment = response.json()["data"]
+    # 使用服务端签发的 mockCallback（含 HMAC 签名），并以付款人身份确认支付
     callback = client.post(
         f"{BASE}/payments/callback/mock",
-        json={
-            "merchantTradeNo": payment["merchantTradeNo"],
-            "tradeNo": "mocktrade-" + secrets.token_hex(4),
-            "amountCents": payment["amountCents"],
-            "status": "SUCCESS",
-            "verified": True,
-        },
+        json=payment["mockCallback"],
+        headers=auth(payer_token or token),
     )
     assert callback.status_code == 200, callback.text
     detail = client.get(f"{BASE}/orders/{order_id}", headers=auth(token))

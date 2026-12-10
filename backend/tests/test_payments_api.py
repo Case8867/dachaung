@@ -8,6 +8,7 @@ from app.core.database import SessionLocal
 from app.core.security import utcnow
 from app.models import Order, PaymentOrder, Refund
 from app.services import payments
+from app.services.payment_channel import MockChannel
 from tests.support import BASE, accept, auth, create_order, make_actors, pay
 
 
@@ -48,17 +49,19 @@ def test_mock_payment_is_idempotent_and_callback_is_unique(client: TestClient, a
     assert status["remainingSeconds"] > 0
     assert status["orderStatus"] == states.ORDER_WAIT_PAYMENT
 
-    callback_body = {
-        "merchantTradeNo": payment["merchantTradeNo"],
-        "tradeNo": "mocktrade-uniq",
-        "amountCents": payment["amountCents"],
-        "status": "SUCCESS",
-        "verified": True,
-    }
-    handled = client.post(f"{BASE}/payments/callback/mock", json=callback_body)
+    callback_body = payment["mockCallback"]
+    handled = client.post(
+        f"{BASE}/payments/callback/mock",
+        json=callback_body,
+        headers=auth(actors["owner"]),
+    )
     assert handled.json()["data"] == {"handled": True, "paid": True}
 
-    duplicate = client.post(f"{BASE}/payments/callback/mock", json=callback_body)
+    duplicate = client.post(
+        f"{BASE}/payments/callback/mock",
+        json=callback_body,
+        headers=auth(actors["owner"]),
+    )
     assert duplicate.json()["data"]["duplicate"] is True
 
     detail = client.get(f"{BASE}/orders/{order['id']}", headers=auth(actors["owner"])).json()["data"]
@@ -75,25 +78,42 @@ def test_callback_rejects_wrong_amount_and_missing_payment(client: TestClient, a
         f"{BASE}/orders/{order['id']}/payments", headers=auth(actors["owner"])
     ).json()["data"]
 
+    # 篡改金额必须验签失败，不能伪造支付成功
+    tampered = dict(payment["mockCallback"])
+    tampered["amountCents"] = payment["amountCents"] + 1
     wrong = client.post(
+        f"{BASE}/payments/callback/mock",
+        json=tampered,
+        headers=auth(actors["owner"]),
+    )
+    assert wrong.status_code == 400
+
+    # 客户端自报 verified=true、无签名的回调不再被信任
+    forged = client.post(
         f"{BASE}/payments/callback/mock",
         json={
             "merchantTradeNo": payment["merchantTradeNo"],
-            "tradeNo": "mocktrade-wrong",
-            "amountCents": payment["amountCents"] + 1,
+            "tradeNo": "mocktrade-forged",
+            "amountCents": payment["amountCents"],
             "status": "SUCCESS",
+            "verified": True,
         },
+        headers=auth(actors["owner"]),
     )
-    assert wrong.status_code == 422
+    assert forged.status_code == 400
 
+    # 签名合法但支付单不存在 → 404
+    unknown_body = {
+        "merchantTradeNo": "not-exist",
+        "tradeNo": "mocktrade-unknown",
+        "amountCents": 100,
+        "status": "SUCCESS",
+    }
+    unknown_body["sign"] = MockChannel.sign("not-exist", "mocktrade-unknown", 100, "SUCCESS")
     unknown = client.post(
         f"{BASE}/payments/callback/mock",
-        json={
-            "merchantTradeNo": "not-exist",
-            "tradeNo": "mocktrade-unknown",
-            "amountCents": 100,
-            "status": "SUCCESS",
-        },
+        json=unknown_body,
+        headers=auth(actors["owner"]),
     )
     assert unknown.status_code == 404
 
@@ -188,12 +208,8 @@ def test_late_callback_after_cancel_creates_refund(client: TestClient, actors: d
 
     late = client.post(
         f"{BASE}/payments/callback/mock",
-        json={
-            "merchantTradeNo": payment["merchantTradeNo"],
-            "tradeNo": "mocktrade-late",
-            "amountCents": payment["amountCents"],
-            "status": "SUCCESS",
-        },
+        json=payment["mockCallback"],
+        headers=auth(actors["owner"]),
     )
     assert late.status_code == 200
     assert late.json()["data"]["late"] is True

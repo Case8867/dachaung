@@ -353,10 +353,18 @@ def refund_order(
     return refund
 
 
-def handle_callback(db: Session, channel_name: str, payload: dict) -> dict:
+def handle_callback(
+    db: Session, channel_name: str, payload: dict, viewer: User | None = None
+) -> dict:
     settings = get_settings()
     if channel_name != settings.payment_channel:
         raise ApiError(422, "支付通道不匹配")
+    if channel_name == "mock":
+        # Mock 支付只允许本地/测试环境，且必须由订单本人或持代付授权的家属确认
+        if settings.app_env == "production":
+            raise ApiError(403, "生产环境禁止 Mock 支付")
+        if viewer is None:
+            raise ApiError(401, "请先登录后再确认 Mock 支付")
     channel = _channel()
     if not channel.verify_callback(payload):
         raise ApiError(400, "回调验签失败")
@@ -392,6 +400,12 @@ def handle_callback(db: Session, channel_name: str, payload: dict) -> dict:
     order = db.get(Order, payment.order_id)
     if order is None:
         raise ApiError(404, "订单不存在")
+    if channel_name == "mock":
+        allowed = order.owner_id == viewer.id or permissions.has_permission(
+            db, viewer, order.patient_id, permissions.ORDER_PAY
+        )
+        if not allowed:
+            raise ApiError(403, "无权确认该订单支付")
 
     callback = pay.PaymentCallback(
         id=new_id("callback"),
