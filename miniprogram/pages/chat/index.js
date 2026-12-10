@@ -1,5 +1,6 @@
 const store = require('../../utils/store');
 const ui = require('../../utils/ui');
+const presentation = require('../../utils/presentation');
 Page({
   data: { messages: [], order: null, draft: '', busy: false, loading: true, error: '', demo: ui.demo, scrollTarget: '', closed: false, quick: [], keyboardHeight: 0 },
   onLoad(options) { this.id = options.id; },
@@ -10,7 +11,7 @@ Page({
   async refresh() {
     if (!this.active || this.refreshing) return;
     clearTimeout(this.timer); this.refreshing = true; const epoch = this.epoch;
-    try { const [order, messages] = await Promise.all([store.getOrder(this.id), store.listChatMessages(this.id)]); if (this.active && this.epoch === epoch) { if (!order) throw new Error('订单不存在或无权查看'); const changed = messages.length !== this.data.messages.length; this.setData({ order, messages, closed: ['completed', 'cancelled'].includes(order.status), loading: false, error: '', ...(changed ? { scrollTarget: 'chat-bottom' } : {}) }); } }
+    try { const [rawOrder, messages] = await Promise.all([store.getOrder(this.id), store.listChatMessages(this.id)]); if (this.active && this.epoch === epoch) { if (!rawOrder) throw new Error('订单不存在或无权查看'); const order = presentation.order(rawOrder); const changed = messages.length !== this.data.messages.length; this.setData({ order, messages, closed: ['COMPLETED', 'CANCELLED'].includes(order.statusCode), loading: false, error: '', ...(changed ? { scrollTarget: 'chat-bottom' } : {}) }); } }
     catch (error) { if (this.active && this.epoch === epoch) this.setData({ error: error.message, loading: false }); }
     finally { this.refreshing = false; if (this.active) this.timer = setTimeout(() => this.refresh(), 4000); }
   },

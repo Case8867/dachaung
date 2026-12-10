@@ -88,6 +88,30 @@ async function resetPassword(data) {
   return { ok: true };
 }
 
+// 调试阶段静默登录：用本地稳定设备标识模拟微信 openid，后端据此建游客账号。
+// 将来企业认证后只需把 device 换成 wx.login 的 code，接口与流程不变。
+function deviceId() {
+  let id = wx.getStorageSync('deviceId');
+  if (!id || typeof id !== 'string') {
+    id = 'dev-' + Date.now() + '-' + Math.random().toString(36).slice(2, 12);
+    wx.setStorageSync('deviceId', id);
+  }
+  return id;
+}
+
+async function silentLogin() {
+  if (config.mode !== 'api') return false;
+  const token = wx.getStorageSync('sessionToken');
+  if (typeof token === 'string' && token && !token.startsWith('demo-auth-')) return true;
+  try {
+    const session = await api.bootstrap('device:' + deviceId());
+    saveSession(session, 'user');
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
 function clearSession() {
   const token = wx.getStorageSync('sessionToken');
   const role = wx.getStorageSync('demoRole') === 'guide' ? 'guide' : 'user';
@@ -126,4 +150,4 @@ async function logout() {
   clearSession();
 }
 
-module.exports = { sendCode, register, login, resetPassword, saveSession, clearSession, current, logout };
+module.exports = { sendCode, register, login, resetPassword, saveSession, clearSession, current, logout, silentLogin };

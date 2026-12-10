@@ -1,0 +1,43 @@
+<view class="page theme-booking footer-space">
+  <view wx:if="{{loading}}" class="empty">正在加载支付信息…</view>
+  <view wx:elif="{{error}}" class="error-text">{{error}}<button class="btn secondary" bindtap="refresh">重新加载</button></view>
+  <view wx:elif="{{!order}}" class="empty">订单不存在或无权查看</view>
+  <block wx:else>
+    <view class="pay-card">
+      <view class="pay-label">{{type==='upgrade'?'套餐升级差价':'应付陪诊服务费'}}</view>
+      <view class="pay-amount">¥{{type==='upgrade'?(quote.diffCents/100):order.amountText}}</view>
+      <view wx:if="{{type==='upgrade'}}" class="muted">升级到 {{quote.toPackageName}}（已付 ¥{{order.amountText}}）</view>
+      <view wx:else class="muted">{{order.packageName}} · {{order.patientName}}</view>
+      <view wx:if="{{type!=='upgrade'&&order.statusCode==='WAIT_PAYMENT'}}" class="pay-countdown">支付剩余 {{remaining}} 秒，超时订单自动关闭</view>
+      <view wx:elif="{{type!=='upgrade'&&order.paymentStatus==='PAID'}}" class="pay-done"><ui-icon name="circle-check" tone="green" size="{{20}}"/>已支付</view>
+    </view>
+
+    <block wx:if="{{type==='upgrade'||order.paymentStatus!=='PAID'}}">
+      <block wx:if="{{type!=='upgrade'}}">
+        <view class="section-title">选择支付方式</view>
+        <view class="pay-method {{method==='self'?'selected':''}}" bindtap="method" data-value="self" aria-role="radio" aria-checked="{{method==='self'}}"><view class="grow"><view>本人支付</view><view class="muted small">使用微信支付完成陪诊服务费</view></view><view class="radio-mark {{method==='self'?'checked':''}}"><ui-icon wx:if="{{method==='self'}}" name="check" tone="green" size="{{16}}"/></view></view>
+        <view class="pay-method {{method==='family'?'selected':''}}" bindtap="method" data-value="family" aria-role="radio" aria-checked="{{method==='family'}}"><view class="grow"><view>请家属代付</view><view class="muted small">仅承担本次陪诊服务费，不共享健康资料</view></view><view class="radio-mark {{method==='family'?'checked':''}}"><ui-icon wx:if="{{method==='family'}}" name="check" tone="green" size="{{16}}"/></view></view>
+      </block>
+
+      <block wx:if="{{method==='family'}}">
+        <block wx:if="{{familyOptions.length}}">
+          <choice-field label="选择代付家属" options="{{familyOptions}}" value="{{selectedFamily}}" bindchange="pickFamily" placeholder="选择已授权代付的家属"/>
+          <view class="hint"><ui-icon name="info" size="{{16}}"/><text class="hint-copy">代付请求有效期 30 分钟，超时需重新发起；订单总支付期限不会因此延长。</text></view>
+        </block>
+        <view wx:else class="empty compact-empty">还没有获得代付授权的家属，可先在"绑定管理"中授权。</view>
+      </block>
+
+      <block wx:if="{{method==='family-pending'&&family}}">
+        <view class="pay-family-pending"><view>已向 {{family.payerName}} 发起代付</view><view class="muted small">金额 ¥{{order.amountText}}，请家属在支付期限内完成付款</view><button class="btn secondary action-gap" bindtap="payFamily" disabled="{{busy}}">我已收到家属付款确认（模拟）</button></view>
+      </block>
+
+      <view class="hint booking-note"><ui-icon name="shield-check" size="{{16}}"/><text class="hint-copy">{{type==='upgrade'?'升级差价单独支付，不覆盖原支付记录；支付成功后解锁新增服务范围。':'医院挂号、检查、药品费用请直接支付给医院，平台不代收。'}}</text></view>
+      <view class="action-footer"><view class="actions">
+        <button wx:if="{{type==='upgrade'}}" class="btn" bindtap="pay" loading="{{busy}}" disabled="{{busy}}">支付差价 ¥{{quote.diffCents/100}}</button>
+        <button wx:elif="{{method==='self'}}" class="btn" bindtap="pay" loading="{{busy}}" disabled="{{busy||order.statusCode!=='WAIT_PAYMENT'}}">确认支付 ¥{{order.amountText}}</button>
+        <button wx:elif="{{method==='family'}}" class="btn" bindtap="requestFamily" loading="{{busy}}" disabled="{{busy||!selectedFamily||order.statusCode!=='WAIT_PAYMENT'}}">发起家属代付</button>
+      </view></view>
+    </block>
+    <button wx:if="{{type!=='upgrade'&&order.paymentStatus==='PAID'}}" class="btn" bindtap="back">返回订单</button>
+  </block>
+</view>

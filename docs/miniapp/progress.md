@@ -1,9 +1,78 @@
-# 当前进度 · 2026-11-17
+# 当前进度
 
-阶段：Python FastAPI 后端核心实现和 SQLite 回归已完成；迁移验证门禁尚未通过。用户已批准 Python、SQLite 本地测试、MySQL 生产及 Docker Compose 设计。实施计划见 `../../../docs/superpowers/plans/2026-11-17-python-backend-migration.md`，规格见 `../../../docs/superpowers/specs/2026-11-16-python-backend-migration-design.md`。
+更新：2026-12-10
 
-已实现 Python 认证、单向绑定、名录校验、AI/地图服务适配、预约、服务事件、聊天、提醒、评价、陪诊师视图，以及 owner-only 的私有病历图片上传和五分钟签名预览。Alembic 管理 schema；本地使用 SQLite。已添加 MySQL 并发/迁移测试、MySQL 8.4 Compose 配置、环境模板和运维文档。
+## M7 阶段一：上线前审查（已完成，未改支付代码）
 
-2026-11-17 验证：Python 75 项通过、MySQL 集成 1 项因未配置专用库跳过；旧 Node 后端 15 项通过；小程序测试 27 项通过，32 个 JS/JSON 检查与 19 个 WXML 结构检查通过；Python HTTP smoke 通过。详细结果见 `test-report.md`。
+- 产出 5 份文档（风险报告、资金模式说明、MySQL 风险、差距表、分阶段计划），入口：[docs/m7/README.md](../m7/README.md)。
+- 新增两个可复现工具：`tools/mysql-compat-check.py`（报 1 个 MySQL 硬错误）、`tools/check-repo-hygiene.py`（414 个跟踪文件通过）。
+- 明确阻塞：微信支付适配器全 503；结算只有内部账本、无出款；MySQL 未实测（本机缺 VC++ 2013 运行库）。
+- 修复一处时区相关的测试假设（`test_medication_api` 在北京时间凌晨偶发失败），业务代码未改。
+- 门禁：后端 116、小程序 92、管理端 19、`vue-tsc`、`vite build`、check-project、check-wxml 全绿。
 
-待验证：本机无 Docker CLI，当前 MySQL 服务没有测试库凭证，因此 Compose 解析/构建、MySQL 8.4 迁移与并发、数据库和图片卷重启持久化尚未验证。现有后端仍保留运行。小程序保持 demo 模式；真实微信/地图/AI 凭证、核验名录、HTTPS 反向代理、开发者工具完整编译及真机联调均待部署环境与设备支持后验证。线上版本和公众平台名称状态未知，未发布。
+## 已完成（7 个业务阶段 + 管理后台）
+
+### 管理后台 admin-web（本次）
+
+- 独立工程 `admin-web/`：Vue 3 + Vite + TypeScript + Element Plus，8 个菜单（工作台、订单、陪诊师、医院目录、套餐价格、售后、财务、系统）。
+- 后端补齐：工作台统计、管理员订单详情（时间轴/人员变更/支付/退款/投诉）、订单搜索分页、售后队列、人工更换陪诊师（用户确认后生效）、陪诊师审核与资质/培训/违规、医院目录 CRUD、价格版本与抽成、支付/退款流水、员工岗位管理、只读系统配置。
+- 迁移 `0008` 用幂等 `create_all` 补齐 M1–M6 新增表，解决生产关闭自动建表时缺表的问题。
+- 审计：投诉处理、退款、结算、目录、陪诊师、价格、岗位变更全部落 `audit_logs`。
+- 验证：后端 116 项、管理端 19 项、`vue-tsc` 与 `vite build` 通过；小程序 92 项与两项静态检查保持通过。
+
+### M6 后台最小集（上一轮）
+
+- `users.staff_role`（admin/operator/support/finance/auditor）+ `require_staff` 依赖；`scripts/grant_staff.py` 设置岗位。
+- `audit_logs` + `write_audit`：投诉处理、人工退款、结算状态变更都留痕。
+- `/admin/v1`：订单查询（**不返回健康资料正文**）、投诉列表与处理、人工退款（不得超过已收金额、只走原渠道）、结算列表与状态、审计日志查询。
+- 本仓库不建后台 Web，管理端另立工程；客服工作台所需的数据与接口已具备。
+
+### M5 用药与家庭协同（本次）
+
+- `medication_plans` / `medication_items` / `medication_tasks`：计划按 `version` 乐观锁，只有患者本人或 `FAMILY_MEDICATION_MANAGE` 家属可维护。
+- 每日任务由已确认计划的 `times` 生成（幂等）；提醒三档：到点 → +30 分钟再提醒 → +60 分钟通知已订阅日报的家属；**未确认保持 `PENDING_CONFIRM`，不推断漏服**；只有患者本人能确认服药。
+- `daily_reports`：每天 20:00 生成并保存，用药安排/资料/风险变化才置为重要动态并通知家属；无动态也生成（"今日暂无新增记录"）。
+- `risk_rules` / `risk_events`：规则表留空待专业审核，事件提供列表与"我已知晓"；不自动生成未经审核的风险等级。
+- 小程序：用药护理页（今日任务、确认服药、新增单药计划）、健康日报页（风险提醒 + 日报）、"我的"新增两个入口。
+
+### M4 健康档案（本次）
+
+- `upload_batches` / `record_images` / `record_extractions`：一次多图为一批；照片先落库、`record_id` 为空；确认时按报告分组归档（同报告多页合并、不同报告拆分）。
+- `medical_records` 新增 `verification_status`、`visit_date_provided`、`source_type`、`record_type`、`upload_batch_id`、`version` 等；**就诊日期必须用户明确填写**，未填时确认归档返回 422。
+- 待确认夹：`GET /patients/{id}/records/pending`、`PUT /records/{id}/metadata`、`POST .../merge-images|split-images|confirm`；原始照片不覆盖，确认结果按版本保存。
+- 陪诊师订单上传需订单级授权且订单未结束；行为与患者上传一致，进入待确认夹。
+- 小程序：病历页改为多图上传（最多 9 张）；新增待确认资料页（改名/改类型/改日期、拆分、合并、确认归档）。
+
+### M3 履约与售后
+
+- 到院 GPS 打卡与人工补录（来源区分）、取药凭证（订单授权 + 签名 URL）、套餐升级差价（独立支付 + 版本快照）、迟到 10/15/30 三档与重新匹配、15 分钟转客服、按阶段取消退款、投诉与争议暂停结算。
+
+### M2 套餐与交易闭环
+
+- 套餐/价格版本/抽成规则；订单九态 + 金额分快照；mock 支付通道与回调幂等、2 小时未支付关闭；家属代付 30 分钟；指定邀请；完成确认与结算；定时任务进程。
+
+### M1 就诊人与家庭授权
+
+- `patient_profiles` + `family_authorizations`（8 个权限码、有效期、撤回）；下单走 `FAMILY_ORDER_CREATE`；绑定确认自动授予"代为预约"。
+
+### M0 地基
+
+- 迁移运行器 + 7 个迁移；状态/金额/时间常量；目录入库；删除旧家庭关系；修复审核失效、改期时区、上传日期冒充。
+
+## 验证
+
+```
+backend pytest        107 passed
+小程序 Node 测试      92 passed（14 suite）
+tools/check-project   54 个 JS/JSON PASS
+tools/check-wxml      24 个 WXML PASS
+```
+
+## 未验证边界与上线门禁
+
+- **微信支付只有骨架**（`WechatPayChannel` 抛 503）；真实收款前必须实现 JSAPI 下单/验签/退款并核验资金流。
+- 未在 MySQL 上跑迁移与并发（本机无 MySQL 测试库）；`0001_reset_legacy_catalog` 会临时关闭外键检查。
+- 未用微信开发者工具编译，未做真机联调；mock 支付仅在接口层验证。
+- OCR/大模型/订阅消息未接入：识别结果如实返回"待人工确认"，日报与提醒只写站内消息，不保证微信订阅消息送达。
+- 风险规则与知识库需专业审核后录入，首期不自动产出风险等级。
+- 管理端 Web、客服工作台界面不在本仓库。

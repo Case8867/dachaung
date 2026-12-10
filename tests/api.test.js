@@ -9,13 +9,36 @@ test.beforeEach(() => { global.wx = {
 
 const api = require('../miniprogram/utils/api');
 
+function payload(overrides) {
+  return {
+    patientId: 'patient_self',
+    packageId: 'pkg_normal',
+    hospitalId: 'hospital_pumch_bj',
+    department: '心内科',
+    visitAt: '2026-12-01 09:00',
+    serviceItems: ['约定地点见面'],
+    ...overrides,
+  };
+}
+
 test('record grant methods are not exposed by the client API', () => {
   assert.equal('createGrant' in api, false);
   assert.equal('revokeGrant' in api, false);
 });
 
-test('rejects invalid order budgets before a request', async () => {
-  await assert.rejects(api.createOrder({ hospital: '医院', department: '科室', visitAt: '2026-12-01 09:00', budgetMin: 300, budgetMax: 200 }), /预算/);
+test('rejects an order without a service package before a request', async () => {
+  await assert.rejects(api.createOrder(payload({ packageId: '' })), /套餐/);
+});
+
+test('rejects an order without a patient before a request', async () => {
+  await assert.rejects(api.createOrder(payload({ patientId: '' })), /服务对象/);
+});
+
+test('rejects a meeting time on a different day', async () => {
+  await assert.rejects(
+    api.createOrder(payload({ expectedMeetTime: '2026-12-02 09:00' })),
+    /约定见面时间/
+  );
 });
 
 test('rejects requests when api mode has no session', async () => {
@@ -23,7 +46,7 @@ test('rejects requests when api mode has no session', async () => {
 });
 
 test('accepts a valid order payload', () => {
-  assert.equal(api.validateOrder({ hospital: '医院', department: '科室', visitAt: '2026-12-01 09:00', budgetMin: 180, budgetMax: 260, serviceItems: ['陪同挂号'] }), null);
+  assert.equal(api.validateOrder(payload()), null);
 });
 
 test('in-flight private responses from a previous login are rejected', async () => {

@@ -1,9 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const config = require('../miniprogram/config');
 test.describe('upgrade', () => {
 const storage = new Map();
+let previousMode;
 function installWx() { global.wx = { getStorageSync: key => storage.get(key), setStorageSync: (key, value) => storage.set(key, structuredClone(value)) }; global.getApp = () => ({ globalData: { role: storage.get('demoRole') || 'elder' } }); }
-test.beforeEach(() => { storage.clear(); installWx(); });
+test.beforeEach(() => { previousMode = config.mode; config.mode = 'demo'; storage.clear(); installWx(); });
+test.afterEach(() => { config.mode = previousMode; });
 const store = require('../miniprogram/utils/store');
 
 test('city directory keeps hospitals and doctors in their own city and hospital', async () => {
@@ -20,7 +23,7 @@ test('city directory keeps hospitals and doctors in their own city and hospital'
 test('a directed appointment can only be accepted by its selected companion', async () => {
   assert.equal(typeof store.listGuides, 'function');
   const [guide] = await store.listGuides({ city: '北京市' });
-  const order = await store.createOrder({ patientName: '本人', hospital: '示例医院', department: '内科', visitAt: '2026-12-01 09:00', serviceItems: ['陪同挂号'], budgetMin: 100, budgetMax: 200, guideId: guide.id });
+  const order = await store.createOrder({ patientId: 'patient_self', packageId: 'pkg_normal', hospitalId: 'hospital_pumch_bj', hospital: '示例医院', department: '内科', visitAt: '2026-12-01 09:00', serviceItems: ['陪同挂号'], guideId: guide.id });
   storage.set('demoRole', 'guide');
   if (guide.id !== 'guide-demo') await assert.rejects(store.acceptOrder(order.id), /预约/);
   storage.set('demoRole', 'elder');
@@ -30,7 +33,7 @@ test('a directed appointment can only be accepted by its selected companion', as
 test('order chat survives role switch and rejects blank messages', async () => {
   assert.equal(typeof store.sendChatMessage, 'function');
   storage.set('demoRole', 'elder');
-  const order = await store.createOrder({ patientName: '本人', hospital: '示例医院', department: '内科', visitAt: '2026-12-01 09:00', serviceItems: ['陪同挂号'], budgetMin: 100, budgetMax: 200, guideId: 'guide-demo' });
+  const order = await store.createOrder({ patientId: 'patient_self', packageId: 'pkg_normal', hospitalId: 'hospital_pumch_bj', hospital: '示例医院', department: '内科', visitAt: '2026-12-01 09:00', serviceItems: ['陪同挂号'], guideId: 'guide-demo' });
   await store.sendChatMessage(order.id, '请在门诊大厅等我', 'client-1');
   await store.sendChatMessage(order.id, '请在门诊大厅等我', 'client-1');
   storage.set('demoRole', 'guide');

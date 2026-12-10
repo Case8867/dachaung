@@ -1,0 +1,25 @@
+<view class="page theme-records footer-space">
+  <view wx:if="{{loading}}" class="empty">正在加载健康动态…</view>
+  <view wx:elif="{{error}}" class="error-text">{{error}}<button class="btn secondary" bindtap="refresh">重新加载</button></view>
+  <block wx:else>
+    <view wx:if="{{risks.length}}" class="section">
+      <view class="section-title">风险提醒</view>
+      <view wx:for="{{risks}}" wx:key="id" class="card risk-card">
+        <view class="row"><text class="tag {{item.level==='NORMAL'?'':'warn'}}">{{item.levelLabel}}</text><text class="muted small">{{item.status==='ACKED'?'已确认':'待查看'}}</text></view>
+        <view class="risk-message">{{item.message}}</view>
+        <button wx:if="{{item.status!=='ACKED'}}" class="small-button blue" bindtap="ack" data-id="{{item.id}}" disabled="{{busy}}">我已知晓</button>
+      </view>
+      <view class="hint"><ui-icon name="info" size="{{17}}"/><text class="hint-copy">风险提醒只表示需要关注的变化，不构成诊断；紧急情况请立即联系急救或就近急诊。</text></view>
+    </view>
+
+    <view class="section-title">每日健康日报</view>
+    <view wx:if="{{!reports.length}}" class="empty compact-empty">还没有日报，系统每天 20:00 生成并存档。</view>
+    <view wx:for="{{reports}}" wx:key="id" class="card report-card">
+      <view class="row"><text class="record-title">{{item.reportDate}}</text><text class="tag {{item.hasImportantEvent?'warn':''}}">{{item.hasImportantEvent?'有重要动态':'暂无新增'}}</text></view>
+      <view class="muted">服药确认 {{item.content.medication.confirmed}}/{{item.content.medication.total}} 次</view>
+      <view wx:if="{{item.content.records.length}}" class="muted">新增资料：{{item.content.records.length}} 份</view>
+      <view wx:if="{{item.content.risks.length}}" class="muted">风险提醒：{{item.content.risks.length}} 条</view>
+      <view wx:if="{{item.content.summary}}" class="muted">{{item.content.summary}}</view>
+    </view>
+  </block>
+</view>

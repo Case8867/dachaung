@@ -1,0 +1,116 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BASE_DIR = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=BASE_DIR / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    app_env: str = Field(default="development", pattern="^(development|production)$")
+    database_url: str = "sqlite:///./app.db"
+    auto_create_tables: bool = True
+
+    session_signing_secret: str = "dev-session-secret-change-me-000000"
+    phone_lookup_secret: str = "dev-phone-secret-change-me-00000000"
+    record_signing_secret: str = "dev-record-secret-change-me-00000000"
+    challenge_secret: str = "dev-challenge-secret-change-me-0000000"
+
+    sms_provider: str = Field(default="console", pattern="^(console|http|none)$")
+    sms_http_url: str = ""
+    sms_http_token: str = ""
+    sms_sender_name: str = ""
+
+    session_ttl_seconds: int = 7200
+    sms_resend_seconds: int = 60
+    sms_ttl_seconds: int = 300
+    sms_max_attempts: int = 5
+    sms_hourly_limit: int = 10
+    sms_daily_limit: int = 30
+    sms_ip_hourly_limit: int = 80
+    auth_failure_window_seconds: int = 300
+    auth_failure_phone_limit: int = 10
+    auth_failure_ip_limit: int = 60
+
+    wechat_app_id: str = ""
+    wechat_app_secret: str = ""
+    public_base_url: str = ""
+    tencent_map_key: str = ""
+    directory_file: str = ""
+    record_storage_path: str = ""
+    record_signature_ttl: int = 300
+    ai_agent_url: str = ""
+    ai_agent_token: str = ""
+    ai_upstream_timeout: float = 15.0
+    cors_origins: str = "*"
+
+    # 交易与履约（手册 §8.3、§8.4、§10.3、§21.1）
+    payment_channel: str = "mock"
+    wechat_pay_mch_id: str = ""
+    wechat_pay_api_v3_key: str = ""
+    wechat_pay_cert_serial: str = ""
+    wechat_pay_private_key_path: str = ""
+    order_pay_window_minutes: int = 120
+    family_pay_request_minutes: int = 30
+    completion_confirm_hours: int = 24
+    # 【待配置】指定陪诊师邀请有效期；未配置时不开放指定邀请
+    invite_ttl_minutes: int | None = None
+    # 【待配置】普通订单无人接单转客服的等待时长；未配置时不做自动兜底
+    rematch_wait_minutes: int | None = None
+    job_tick_seconds: int = 30
+
+    @property
+    def directory_path(self) -> Path:
+        if self.directory_file:
+            path = Path(self.directory_file)
+            return path if path.is_absolute() else BASE_DIR / path
+        return BASE_DIR / "data" / "directory.json"
+
+    @property
+    def record_storage_dir(self) -> Path:
+        path = Path(self.record_storage_path or "data/records")
+        return path if path.is_absolute() else BASE_DIR / path
+
+    @model_validator(mode="after")
+    def validate_production(self) -> "Settings":
+        if self.app_env != "production":
+            return self
+        if not self.database_url.startswith("mysql+pymysql://"):
+            raise ValueError("production 必须使用 mysql+pymysql:// 数据库连接")
+        secrets = [
+            self.session_signing_secret,
+            self.phone_lookup_secret,
+            self.record_signing_secret,
+            self.challenge_secret,
+        ]
+        if len(set(secrets)) != len(secrets):
+            raise ValueError("生产环境四种密钥必须互不相同")
+        for value in secrets:
+            if len(value) < 32 or "change-me" in value:
+                raise ValueError("生产环境密钥长度不足或仍为开发默认值")
+        if self.sms_provider == "console":
+            raise ValueError("生产环境禁止使用 console 短信通道")
+        if self.payment_channel != "wechat":
+            raise ValueError("生产环境必须使用微信支付通道")
+        if not (self.wechat_pay_mch_id and self.wechat_pay_api_v3_key):
+            raise ValueError("生产环境必须配置微信支付商户号与 APIv3 密钥")
+        for value in (
+            self.wechat_pay_api_v3_key,
+            self.wechat_pay_private_key_path,
+        ):
+            if not value:
+                raise ValueError("生产环境微信支付配置不完整")
+        return self
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

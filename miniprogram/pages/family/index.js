@@ -1,6 +1,16 @@
 const store = require('../../utils/store');
 const ui = require('../../utils/ui');
 
+const PERMISSIONS = [
+  { code: 'FAMILY_ORDER_CREATE', label: '代为预约' },
+  { code: 'FAMILY_ORDER_PAY', label: '订单费用代付' },
+  { code: 'FAMILY_HEALTH_VIEW', label: '健康信息查看' },
+  { code: 'FAMILY_DAILY_REPORT', label: '健康日报订阅' },
+  { code: 'FAMILY_RECORD_MANAGE', label: '健康档案管理' },
+  { code: 'FAMILY_MEDICATION_MANAGE', label: '用药计划管理' },
+  { code: 'FAMILY_RISK_NOTICE', label: '风险通知' },
+];
+
 function inviteToken(value) {
   const raw = String(value || '');
   const match = raw.match(/[?&](?:scene|token)=([^&#]+)/);
@@ -9,7 +19,7 @@ function inviteToken(value) {
 }
 
 Page({
-  data: { incoming: [], outgoing: [], loading: true, busy: false, phone: '', foundTarget: null, verifiedPhone: '', invite: null, inviteImagePath: '', error: '', editing: false },
+  data: { incoming: [], outgoing: [], loading: true, busy: false, phone: '', foundTarget: null, verifiedPhone: '', invite: null, inviteImagePath: '', error: '', editing: false, authorizations: [], authPatients: [] },
   edit() { this.setData({ editing: true }); },
   closeForm() { this.setData({ editing: false, inviteImagePath: '', foundTarget: null }); },
   closeInvite() { this.setData({ inviteImagePath: '' }); },
@@ -25,7 +35,53 @@ Page({
       const result = await store.listBindings();
       if (this.refreshGeneration !== generation) return;
       this.setData({ incoming: result.incoming || [], outgoing: result.outgoing || [], verifiedPhone: wx.getStorageSync('verifiedPhone') || '', loading: false });
+      this.loadAuthorizations();
     } catch (error) { if (this.refreshGeneration === generation) this.setData({ error: error.message, loading: false }); }
+  },
+  async loadAuthorizations() {
+    try {
+      const profiles = (await store.listPatients()).filter(profile => profile.owned);
+      const groups = await Promise.all(profiles.map(profile =>
+        store.listAuthorizations(profile.id)
+          .then(rows => rows.map(row => ({ ...row, patientName: profile.name, patientId: profile.id })))
+          .catch(() => [])
+      ));
+      this.setData({ authPatients: profiles, authorizations: groups.reduce((all, rows) => all.concat(rows), []) });
+    } catch (error) { this.setData({ authPatients: [], authorizations: [] }); }
+  },
+  pick(list) {
+    return new Promise((resolve, reject) => {
+      wx.showActionSheet({ itemList: list.map(item => item.label), success: result => resolve(list[result.tapIndex]), fail: reject });
+    });
+  },
+  async grantAuthorization() {
+    if (this.data.busy) return;
+    const profiles = this.data.authPatients || [];
+    const family = (this.data.outgoing || []).filter(item => item.state === 'active');
+    if (!profiles.length) return ui.notify(new Error('还没有可授权的就诊人'));
+    if (!family.length) return ui.notify(new Error('请先绑定家人并等对方确认'));
+    this.setData({ busy: true });
+    try {
+      const patient = profiles.length === 1 ? profiles[0]
+        : await this.pick(profiles.map(item => ({ ...item, label: item.isSelf ? '本人档案' : item.name })));
+      const target = await this.pick(family);
+      const permission = await this.pick(PERMISSIONS);
+      await store.grantAuthorization(patient.id, { granteeUserId: target.userId, permissionCode: permission.code });
+      wx.showToast({ title: '授权成功' });
+      this.loadAuthorizations();
+    } catch (error) { if (!/cancel/.test(error.errMsg || '')) ui.notify(error); }
+    finally { this.setData({ busy: false }); }
+  },
+  revokeAuthorization(e) {
+    const { id, patient } = e.currentTarget.dataset;
+    if (this.data.busy) return;
+    wx.showModal({ title: '撤销授权', content: '撤销后对方立即失去该权限，已产生的记录保留。', success: async result => {
+      if (!result.confirm) return;
+      this.setData({ busy: true });
+      try { await store.revokeAuthorization(patient, id); wx.showToast({ title: '已撤销' }); this.loadAuthorizations(); }
+      catch (error) { ui.notify(error); }
+      finally { this.setData({ busy: false }); }
+    } });
   },
   phoneInput(e) { this.setData({ phone: e.detail.value, foundTarget: null }); },
   async verifyPhone(e) {

@@ -1,23 +1,80 @@
-const store = require('../../utils/store'); const ui = require('../../utils/ui'); const api = require('../../utils/api');
+const store = require('../../utils/store'); const ui = require('../../utils/ui');
+
+function today() { return new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10); }
+const TYPES = [
+  { id: 'outpatient', label: '门诊检查报告' },
+  { id: 'lab', label: '检验报告' },
+  { id: 'imaging', label: '影像检查报告' },
+  { id: 'discharge', label: '出院小结' },
+  { id: 'prescription', label: '处方与用药记录' },
+  { id: 'other', label: '其他就诊资料' },
+];
+
 Page({
-  data: { records: [], loading: true, error: '', demo: ui.demo, busy: false },
-  onShow() { this.refresh(); },
-  refresh() { ui.load(this, 'records', store.listRecords); },
+  data: {
+    records: [], pendingCount: 0, loading: true, error: '', demo: ui.demo, busy: false,
+    visitDate: '', maxDate: '', types: TYPES,
+  },
+  onShow() {
+    const date = today();
+    this.setData({ maxDate: date, visitDate: this.data.visitDate || date });
+    this.refresh();
+  },
+  refresh() {
+    ui.load(this, 'records', store.listRecords);
+    this.loadPending();
+  },
+  async loadPending() {
+    try {
+      const pending = await store.listPendingRecords('self');
+      this.setData({ pendingCount: pending.length });
+    } catch (error) { this.setData({ pendingCount: 0 }); }
+  },
+  pickDate(e) { this.setData({ visitDate: e.detail.value }); },
   upload() {
     if (ui.demo) return ui.notify(new Error('病历上传服务暂未配置'));
     if (!wx.getStorageSync('sessionToken')) return ui.notify(new Error('请先登录后上传'));
-    const titles = ['门诊检查报告', '检验报告', '影像检查报告', '出院小结', '处方与用药记录', '其他就诊资料'];
-    wx.showActionSheet({ itemList: titles, success: modal => {
-      const title = titles[modal.tapIndex];
-      wx.chooseMedia({ count: 1, mediaType: ['image'], sourceType: ['album', 'camera'], success: res => {
-      const file = res.tempFiles[0]; if (!file || file.size > 10 * 1024 * 1024) return ui.notify(new Error('图片不能超过 10 MB'));
-      this.setData({ busy: true });
-      wx.uploadFile({ url: require('../../config').baseUrl + '/records/upload', filePath: file.tempFilePath, name: 'file', formData: { title }, header: { Authorization: 'Bearer ' + wx.getStorageSync('sessionToken') },
-        success: result => { try { const body = JSON.parse(result.data); if (result.statusCode < 200 || result.statusCode >= 300 || body.code !== 0) throw new Error(body.message || '上传失败'); wx.showToast({ title: '上传成功' }); this.refresh(); } catch (error) { ui.notify(error); } },
-        fail: () => ui.notify(new Error('上传失败，请重试')), complete: () => this.setData({ busy: false }),
-      });
-      } });
-    } });
+    const visitDate = this.data.visitDate;
+    if (!visitDate) return ui.notify(new Error('请选择资料上的就诊日期'));
+    wx.showActionSheet({
+      itemList: TYPES.map(item => item.label),
+      success: modal => {
+        const type = TYPES[modal.tapIndex];
+        wx.chooseMedia({
+          count: 9,
+          mediaType: ['image'],
+          sourceType: ['album', 'camera'],
+          success: res => this.submitBatch(type, visitDate, res.tempFiles || []),
+        });
+      },
+    });
   },
+  async submitBatch(type, visitDate, files) {
+    const usable = files.filter(file => file && file.size <= 10 * 1024 * 1024);
+    if (!usable.length) return ui.notify(new Error('图片不能超过 10 MB'));
+    if (usable.length !== files.length) ui.notify(new Error('已跳过超过 10 MB 的图片'));
+    this.setData({ busy: true });
+    try {
+      const batch = await store.createUploadBatch({ uploadSource: 'album' });
+      const images = [];
+      for (const file of usable) {
+        images.push(await store.uploadBatchImage(batch.id, file.tempFilePath));
+      }
+      await store.confirmUploadBatch(batch.id, {
+        records: [
+          {
+            title: type.label,
+            recordType: type.id,
+            visitDate,
+            imageIds: images.map(image => image.id),
+          },
+        ],
+      });
+      wx.showToast({ title: '已上传，待确认归档' });
+      wx.navigateTo({ url: '/pages/record-pending/index' });
+    } catch (error) { ui.notify(error); }
+    finally { this.setData({ busy: false }); }
+  },
+  pending() { ui.open('/pages/record-pending/index'); },
   preview(e) { ui.open('/pages/record-detail/index?id=' + e.currentTarget.dataset.id); },
 });

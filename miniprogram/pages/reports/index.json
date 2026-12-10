@@ -1,0 +1,6 @@
+{
+  "usingComponents": {
+    "ui-icon": "/components/ui-icon/index"
+  },
+  "navigationBarTitleText": "健康日报"
+}

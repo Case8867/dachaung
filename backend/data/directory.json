@@ -1,0 +1,30 @@
+{
+  "cities": [
+    {"name": "北京市", "aliases": ["北京"], "center": {"lat": 39.9042, "lng": 116.4074}, "districts": ["东城区", "西城区", "朝阳区", "海淀区"]},
+    {"name": "上海市", "aliases": ["上海"], "center": {"lat": 31.2304, "lng": 121.4737}, "districts": ["黄浦区", "虹口区", "徐汇区", "浦东新区"]},
+    {"name": "广州市", "aliases": ["广州"], "center": {"lat": 23.1291, "lng": 113.2644}, "districts": ["越秀区", "天河区", "海珠区"]}
+  ],
+  "hospitals": [
+    {"id": "hospital_pumch_bj", "name": "北京协和医院", "city": "北京市", "address": "北京市东城区帅府园1号", "departments": ["心内科", "呼吸内科", "骨科", "神经内科"], "verified": true},
+    {"id": "hospital_tongren_bj", "name": "首都医科大学附属北京同仁医院", "city": "北京市", "address": "北京市东城区东交民巷1号", "departments": ["眼科", "耳鼻喉科", "心内科"], "verified": true},
+    {"id": "hospital_pkufh_bj", "name": "北京大学第一医院", "city": "北京市", "address": "北京市西城区西安门大街1号", "departments": ["肾脏内科", "泌尿外科", "心内科"], "verified": true},
+    {"id": "hospital_shfirst_sh", "name": "上海市第一人民医院", "city": "上海市", "address": "上海市虹口区海宁路100号", "departments": ["心内科", "眼科", "骨科"], "verified": true},
+    {"id": "hospital_gzsums_gz", "name": "中山大学附属第一医院", "city": "广州市", "address": "广州市越秀区中山二路58号", "departments": ["消化内科", "心内科", "神经内科"], "verified": true}
+  ],
+  "doctors": [
+    {"id": "doctor_bj_001", "hospitalId": "hospital_pumch_bj", "name": "张明远", "title": "主任医师", "department": "心内科"},
+    {"id": "doctor_bj_002", "hospitalId": "hospital_pumch_bj", "name": "李文静", "title": "副主任医师", "department": "呼吸内科"},
+    {"id": "doctor_bj_003", "hospitalId": "hospital_pumch_bj", "name": "王建国", "title": "主任医师", "department": "骨科"},
+    {"id": "doctor_bj_004", "hospitalId": "hospital_tongren_bj", "name": "陈晓峰", "title": "副主任医师", "department": "眼科"},
+    {"id": "doctor_bj_005", "hospitalId": "hospital_pkufh_bj", "name": "赵雅琴", "title": "主任医师", "department": "肾脏内科"},
+    {"id": "doctor_sh_001", "hospitalId": "hospital_shfirst_sh", "name": "刘志强", "title": "主任医师", "department": "心内科"},
+    {"id": "doctor_gz_001", "hospitalId": "hospital_gzsums_gz", "name": "黄丽娟", "title": "副主任医师", "department": "消化内科"}
+  ],
+  "guides": [
+    {"id": "guide_001", "userId": "usr_guide_001", "name": "周女士", "city": "北京市", "area": "东城区、西城区", "experience": "8 年老年陪诊经验", "hospitalIds": ["hospital_pumch_bj", "hospital_tongren_bj", "hospital_pkufh_bj"], "services": ["陪同挂号", "候诊陪同", "检查引导"], "reviewStatus": "approved"},
+    {"id": "guide_002", "userId": "usr_guide_002", "name": "陈先生", "city": "北京市", "area": "朝阳区、海淀区", "experience": "5 年三甲医院陪诊经验", "hospitalIds": ["hospital_pumch_bj", "hospital_pkufh_bj"], "services": ["陪同挂号", "检查引导"], "reviewStatus": "approved"},
+    {"id": "guide_003", "userId": "usr_guide_003", "name": "林女士", "city": "上海市", "area": "虹口区、黄浦区", "experience": "6 年陪诊与康复陪同经验", "hospitalIds": ["hospital_shfirst_sh"], "services": ["陪同挂号", "候诊陪同", "检查引导"], "reviewStatus": "approved"},
+    {"id": "guide_004", "userId": "usr_guide_004", "name": "何先生", "city": "广州市", "area": "越秀区、天河区", "experience": "4 年陪诊经验", "hospitalIds": ["hospital_gzsums_gz"], "services": ["候诊陪同", "检查引导"], "reviewStatus": "approved"},
+    {"id": "guide_pending_001", "userId": "usr_guide_pending", "name": "待审核陪诊师", "city": "北京市", "area": "东城区", "experience": "新入驻", "hospitalIds": ["hospital_pumch_bj"], "services": ["候诊陪同"], "reviewStatus": "pending"}
+  ]
+}

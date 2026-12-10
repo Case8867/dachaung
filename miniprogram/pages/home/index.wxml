@@ -21,7 +21,7 @@
     <view wx:if="{{loading}}" class="home-state muted">正在加载就诊安排…</view>
     <view wx:elif="{{error}}" class="error-text">{{error}}<button class="btn secondary" bindtap="retry">重新加载</button></view>
     <view wx:elif="{{orders.length}}" class="card visit-card" bindtap="go" data-url="/pages/detail/index?id={{orders[0].id}}" hover-class="pressed" aria-role="button" aria-label="查看{{orders[0].hospital}}的就诊安排">
-      <view class="visit-heading"><view class="visit-schedule"><text class="visit-date">{{orders[0].dateText}}</text><text class="visit-time">{{orders[0].timeText}}</text></view><text class="tag {{orders[0].status==='pending'?'warn':orders[0].status==='cancelled'?'neutral':''}}">{{orders[0].status==='completed'?'已完成':orders[0].status==='pending'?'待接单':orders[0].status==='cancelled'?'已取消':orders[0].status==='serving'?'服务中':'已接单'}}</text></view>
+      <view class="visit-heading"><view class="visit-schedule"><text class="visit-date">{{orders[0].dateText}}</text><text class="visit-time">{{orders[0].timeText}}</text></view><text class="tag {{orders[0].statusTone==='warn'?'warn':orders[0].statusTone==='neutral'?'neutral':''}}">{{orders[0].statusLabel}}</text></view>
       <view class="visit-hospital">{{orders[0].hospital}}</view>
       <view class="visit-footer"><view class="visit-meta muted"><text>{{orders[0].department}}</text><text class="meta-divider">·</text><text>{{orders[0].patientName}}</text></view><button class="small-button" catchtap="go" data-url="/pages/detail/index?id={{orders[0].id}}">查看安排<ui-icon name="arrow-right" tone="green" size="{{18}}"/></button><ui-icon class="visit-chevron" name="chevron-right" tone="green" size="{{20}}"/></view>
     </view>

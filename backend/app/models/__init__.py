@@ -1,0 +1,113 @@
+from app.core.database import Base
+from app.models.admin import AuditLog
+from app.models.admin_ops import (
+    ProviderCredential,
+    ProviderReplacementRequest,
+    ProviderTrainingRecord,
+    ProviderViolation,
+)
+from app.models.auth import AuthAttempt, PasswordCredential, Session, SmsChallenge, User
+from app.models.business import (
+    Binding,
+    BindingInvite,
+    ChatMessage,
+    MedicalRecord,
+    Message,
+    Order,
+    OrderEvent,
+    RecordGrant,
+    Reminder,
+    Review,
+)
+from app.models.catalog import (
+    City,
+    Doctor,
+    Guide,
+    GuideHospital,
+    Hospital,
+    HospitalBookingChannel,
+    HospitalBranch,
+    HospitalDepartment,
+)
+from app.models.catalog_pricing import (
+    CommissionRule,
+    ServicePackage,
+    ServicePackageVersion,
+)
+from app.models.patient import FamilyAuthorization, PatientProfile
+from app.models.fulfillment import OrderComplaint, OrderPickupLog
+from app.models.health import RecordExtraction, RecordImage, UploadBatch
+from app.models.medication import (
+    DailyReport,
+    MedicationItem,
+    MedicationPlan,
+    MedicationTask,
+    RiskEvent,
+    RiskRule,
+)
+from app.models.payment import (
+    FamilyPaymentRequest,
+    OrderVersion,
+    PaymentCallback,
+    PaymentOrder,
+    ProviderAssignment,
+    ProviderInvitation,
+    ProviderSettlement,
+    Refund,
+)
+
+__all__ = [
+    "Base",
+    "AuditLog",
+    "ProviderCredential",
+    "ProviderTrainingRecord",
+    "ProviderViolation",
+    "ProviderReplacementRequest",
+    "User",
+    "PasswordCredential",
+    "SmsChallenge",
+    "Session",
+    "AuthAttempt",
+    "Binding",
+    "BindingInvite",
+    "City",
+    "Hospital",
+    "HospitalBranch",
+    "HospitalDepartment",
+    "HospitalBookingChannel",
+    "Doctor",
+    "Guide",
+    "GuideHospital",
+    "PatientProfile",
+    "FamilyAuthorization",
+    "OrderPickupLog",
+    "OrderComplaint",
+    "UploadBatch",
+    "RecordImage",
+    "RecordExtraction",
+    "MedicationPlan",
+    "MedicationItem",
+    "MedicationTask",
+    "DailyReport",
+    "RiskRule",
+    "RiskEvent",
+    "ServicePackage",
+    "ServicePackageVersion",
+    "CommissionRule",
+    "Order",
+    "OrderEvent",
+    "OrderVersion",
+    "ChatMessage",
+    "Review",
+    "MedicalRecord",
+    "Reminder",
+    "RecordGrant",
+    "Message",
+    "PaymentOrder",
+    "PaymentCallback",
+    "FamilyPaymentRequest",
+    "Refund",
+    "ProviderSettlement",
+    "ProviderInvitation",
+    "ProviderAssignment",
+]

@@ -4,36 +4,131 @@ const location = require('../../utils/location');
 const meeting = require('../../utils/meeting');
 const session = () => require('../../config').mode === 'demo' ? ui.role() : wx.getStorageSync('sessionToken');
 const choices = xs => xs.map(x => ({ ...x, label: x.name }));
+
+const REGISTRATION_OPTIONS = [
+  { id: 'NOT_STARTED', label: '尚未预约，需要协助挂号' },
+  { id: 'BOOKED', label: '已预约成功，只需陪诊' },
+];
+const NEED_OPTIONS = [
+  { id: '0', label: '无需额外协助' },
+  { id: '1', label: '需要轮椅协助' },
+  { id: '2', label: '步行较慢，请慢行' },
+  { id: '3', label: '听力不便，请耐心沟通' },
+  { id: '4', label: '需要家属同步进展' },
+];
+
 Page({
-  data: { step: 1, demo: ui.demo, busy: false, loading: true, error: '', patients: [], hospitals: [], departments: [], doctors: [], guides: [], role: 'user', cityLabel: '', date: '', time: '09:00',
-    budgets: [{ id: '100', label: '100–200 元', min: 100, max: 200 }, { id: '200', label: '200–300 元', min: 200, max: 300 }, { id: '300', label: '300–500 元', min: 300, max: 500 }, { id: '500', label: '500–800 元', min: 500, max: 800 }],
-    needs: ['无需额外协助', '需要轮椅协助', '步行较慢，请慢行', '听力不便，请耐心沟通', '需要家属同步进展'].map((label, i) => ({ id: String(i), label })),
-    budgetId: '', needId: '', selected: { register: true, waiting: false, guidance: false }, serviceItemsText: '陪同挂号',
-    adviceOpen: false, adviceBusy: false, symptomText: '', departmentAdvice: '', adviceError: '', meetingText: '尚未约定',
-    order: { patientId: '', patientName: '', hospitalId: '', hospital: '', department: '', doctorId: '', doctorName: '', guideId: '', guideName: '', visitAt: '', meeting: { type: '', detail: '' }, serviceItems: ['陪同挂号'], notes: '', budgetMin: '', budgetMax: '' } },
-  onLoad(options) { this.initial = options; const now = new Date(Date.now() + 8 * 3600000); this.setData({ role: ui.role(), minDate: now.toISOString().slice(0, 10) }); this.refresh(); },
+  data: {
+    step: 1, demo: ui.demo, busy: false, loading: true, error: '', role: 'user',
+    patients: [], hospitals: [], departments: [], doctors: [], guides: [], packages: [],
+    cityLabel: '', date: '', time: '09:00', meetTime: '09:00',
+    registrationOptions: REGISTRATION_OPTIONS, needOptions: NEED_OPTIONS, needId: '',
+    registrationStatus: 'NOT_STARTED', registrationLabel: REGISTRATION_OPTIONS[0].label,
+    selectedPackageId: '', packageName: '', amountText: '', packageContent: [],
+    adviceOpen: false, adviceBusy: false, symptomText: '', departmentAdvice: '', adviceError: '',
+    meetingText: '尚未约定',
+    order: {
+      patientId: '', patientName: '', packageId: '', packageName: '', amountCents: 0,
+      hospitalId: '', hospital: '', department: '', doctorId: '', doctorName: '',
+      guideId: '', guideName: '', visitAt: '', expectedMeetTime: '', departureAddress: '',
+      registrationStatus: 'NOT_STARTED', patientNeeds: '', notes: '', serviceItems: [],
+      providerPickMode: 'platform', summaryShareConsent: false, providerUploadConsent: false,
+      medicationPickupConsent: false, meeting: { type: '', detail: '' },
+    },
+  },
+  onLoad(options) {
+    this.initial = options;
+    const now = new Date(Date.now() + 8 * 3600000);
+    this.setData({ role: ui.role(), minDate: now.toISOString().slice(0, 10) });
+    this.refresh();
+  },
   async refresh() {
-    const area = location.get(), generation = (this.refreshGeneration || 0) + 1; this.refreshGeneration = generation; this.setData({ loading: true, error: '', cityLabel: area.label });
+    const area = location.get(), generation = (this.refreshGeneration || 0) + 1;
+    this.refreshGeneration = generation;
+    this.setData({ loading: true, error: '', cityLabel: area.label });
     try {
-      const [patients, hospitals, guides] = await Promise.all([store.listPatients(), store.listHospitals(area), store.listGuides(area)]);
+      const [patients, hospitals, guides, packages] = await Promise.all([
+        store.listPatients(), store.listHospitals(area), store.listGuides(area), store.listPackages(),
+      ]);
       if (this.refreshGeneration !== generation || area.city !== location.get().city) return;
-      this.setData({ patients: choices(patients), hospitals: choices(hospitals), guides: [{ id: '', label: '平台匹配 · 由陪诊师接单' }, ...choices(guides)], loading: false, notice: (hospitals.find(h => h.notice) || {}).notice || '' });
+      this.setData({
+        patients: choices(patients),
+        hospitals: choices(hospitals),
+        guides: [{ id: '', label: '平台帮我找陪诊师' }, ...choices(guides)],
+        packages: packages.map(item => ({ ...item, label: item.packageName, contentText: (item.content || []).join('、') })),
+        loading: false,
+        notice: (hospitals.find(h => h.notice) || {}).notice || '',
+      });
       if (patients.length === 1) this.patient({ detail: { item: patients[0] } });
       const initial = this.initial || {};
-      const guide = guides.find(g => g.id === initial.guideId); if (guide) this.guide({ detail: { item: guide } });
-      const hospital = hospitals.find(h => h.id === initial.hospitalId); if (hospital) await this.hospital({ detail: { item: hospital } });
-      const doctor = this.data.doctors.find(d => d.id === initial.doctorId); if (doctor) this.doctor({ detail: { item: doctor } });
+      if (!this.data.selectedPackageId && packages.length) this.selectPackageById(packages[0].packageId);
+      const guide = guides.find(g => g.id === initial.guideId);
+      if (guide) this.guide({ detail: { item: guide } });
+      const hospital = hospitals.find(h => h.id === initial.hospitalId);
+      if (hospital) await this.hospital({ detail: { item: hospital } });
+      const doctor = this.data.doctors.find(d => d.id === initial.doctorId);
+      if (doctor) this.doctor({ detail: { item: doctor } });
       if (this.refreshGeneration === generation) this.initial = null;
-    } catch (error) { if (this.refreshGeneration === generation) this.setData({ error: error.message, loading: false }); }
+    } catch (error) {
+      if (this.refreshGeneration === generation) this.setData({ error: error.message, loading: false });
+    }
+  },
+  selectPackageById(packageId) {
+    const item = this.data.packages.find(p => p.packageId === packageId);
+    if (!item) return;
+    this.setData({
+      selectedPackageId: item.packageId,
+      packageName: item.packageName,
+      amountText: item.priceText || (item.priceCents ? (item.priceCents / 100).toFixed(2) : ''),
+      packageContent: item.content || [],
+      'order.packageId': item.packageId,
+      'order.packageName': item.packageName,
+      'order.amountCents': item.priceCents || 0,
+      'order.serviceItems': item.content || [],
+    });
+  },
+  selectPackage(e) {
+    const packageId = e.currentTarget.dataset.id;
+    const item = this.data.packages.find(p => p.packageId === packageId);
+    if (item && item.available === false) return ui.notify(new Error('该套餐价格尚未配置，暂不可选择'));
+    this.selectPackageById(packageId);
   },
   patient(e) { this.setData({ 'order.patientId': e.detail.item.id, 'order.patientName': e.detail.item.name }); },
-  selectPatient(e) { const item = this.data.patients.find(patient => patient.id === e.currentTarget.dataset.id); if (item) this.patient({ detail: { item } }); },
+  addPatient() {
+    if (this.data.busy) return;
+    wx.showModal({
+      title: '添加就诊人', editable: true, placeholderText: '填写就诊人姓名，例如 张阿姨', confirmText: '添加',
+      success: result => {
+        if (!result.confirm) return;
+        const name = String(result.content || '').trim();
+        if (!name) return ui.notify(new Error('请填写就诊人姓名'));
+        if (name.length > 20) return ui.notify(new Error('姓名请控制在 20 字以内'));
+        store.createPatient({ displayName: name, relationToOwner: '家人' })
+          .then(profile => {
+            this.setData({ patients: [...this.data.patients, { ...profile, label: profile.name }] });
+            this.patient({ detail: { item: profile } });
+            wx.showToast({ title: '已添加就诊人' });
+          })
+          .catch(ui.notify);
+      },
+    });
+  },
+  selectPatient(e) {
+    const item = this.data.patients.find(patient => patient.id === e.currentTarget.dataset.id);
+    if (item) this.patient({ detail: { item } });
+  },
   family() { this.returningFromFamily = true; ui.open('/pages/family/index'); },
   async hospital(e) {
     const h = e.detail.item;
     const keepGuide = this.data.order.guideId;
     this.invalidateAdvice();
-    this.setData({ 'order.hospitalId': h.id, 'order.hospital': h.name, 'order.department': '', 'order.doctorId': '', 'order.doctorName': '', 'order.guideId': '', 'order.guideName': '', 'order.meeting': { type: '', detail: '' }, meetingText: '尚未约定', adviceOpen: false, symptomText: '', departmentAdvice: '', adviceError: '', doctors: [], departments: [], doctorLoading: true });
+    this.setData({
+      'order.hospitalId': h.id, 'order.hospital': h.name, 'order.department': '',
+      'order.doctorId': '', 'order.doctorName': '', 'order.guideId': '', 'order.guideName': '',
+      'order.meeting': { type: '', detail: '' }, meetingText: '尚未约定',
+      adviceOpen: false, symptomText: '', departmentAdvice: '', adviceError: '',
+      doctors: [], departments: [], doctorLoading: true,
+    });
     const key = h.id;
     try {
       const [doctors, guides] = await Promise.all([store.listDoctors(h.id), store.listGuides({ ...location.get(), hospitalId: h.id })]);
@@ -42,15 +137,23 @@ Page({
       const names = Array.from(new Set([...(h.departments || []), ...doctors.map(d => d.department)]));
       const initialGuide = guides.find(g => g.id === ((this.initial || {}).guideId || keepGuide));
       const initialDoctor = this.initial && doctors.find(d => d.id === this.initial.doctorId);
-      this.setData({ departments: names.map(name => ({ id: name, label: name })), guides: [{ id: '', label: '平台匹配 · 由陪诊师接单' }, ...choices(guides)] });
+      this.setData({ departments: names.map(name => ({ id: name, label: name })), guides: [{ id: '', label: '平台帮我找陪诊师' }, ...choices(guides)] });
       if (initialGuide) this.guide({ detail: { item: initialGuide } });
       if (initialDoctor) this.department({ detail: { item: { id: initialDoctor.department } } });
-    } catch (error) { ui.notify(error); } finally { if (this.data.order.hospitalId === key) this.setData({ doctorLoading: false }); }
+    } catch (error) { ui.notify(error); }
+    finally { if (this.data.order.hospitalId === key) this.setData({ doctorLoading: false }); }
   },
-  department(e) { const name = e.detail.item.id; this.setData({ 'order.department': name, 'order.doctorId': '', 'order.doctorName': '', doctors: [{ id: '', label: '暂不指定医生' }, ...choices((this.allDoctors || []).filter(d => d.department === name)).map(d => ({ ...d, label: d.name + ' · ' + d.title }))] }); },
+  department(e) {
+    const name = e.detail.item.id;
+    this.setData({
+      'order.department': name, 'order.doctorId': '', 'order.doctorName': '',
+      doctors: [{ id: '', label: '暂不指定医生' }, ...choices((this.allDoctors || []).filter(d => d.department === name)).map(d => ({ ...d, label: d.name + ' · ' + d.title }))],
+    });
+  },
   toggleAdvice() {
     if (!this.data.order.hospitalId || this.data.doctorLoading || !this.data.departments.length) return ui.notify(new Error('请先选择医院并等待科室加载'));
-    this.invalidateAdvice(); this.setData({ adviceOpen: !this.data.adviceOpen });
+    this.invalidateAdvice();
+    this.setData({ adviceOpen: !this.data.adviceOpen });
   },
   invalidateAdvice() { this.adviceGeneration = (this.adviceGeneration || 0) + 1; this.setData({ adviceBusy: false }); },
   symptoms(e) { this.invalidateAdvice(); this.setData({ symptomText: e.detail.value, departmentAdvice: '', adviceError: '' }); },
@@ -59,7 +162,8 @@ Page({
     const symptom = this.data.symptomText.trim(), hospitalId = this.data.order.hospitalId;
     if (!hospitalId || this.data.doctorLoading || !this.data.departments.length) return ui.notify(new Error('请先选择医院并等待科室加载'));
     if (!symptom) return ui.notify(new Error('请先描述主要不适或就诊需求'));
-    const generation = (this.adviceGeneration || 0) + 1, token = session(); this.adviceGeneration = generation;
+    const generation = (this.adviceGeneration || 0) + 1, token = session();
+    this.adviceGeneration = generation;
     const current = () => !this.hidden && generation === this.adviceGeneration && token === session() && hospitalId === this.data.order.hospitalId;
     const content = '请提供简短的就诊科室参考，不作诊断、不承诺挂号成功；有紧急就医风险时先提醒及时就医。仅从下面列出的科室中建议；不适合或信息不足时请引导医院分诊，不要编造科室。医院：' + this.data.order.hospital.slice(0, 60) + '。可选科室：' + this.data.departments.map(item => item.label).join('、').slice(0, 350) + '。用户描述：' + symptom.slice(0, 300);
     this.setData({ adviceBusy: true, adviceError: '', departmentAdvice: '' });
@@ -73,17 +177,65 @@ Page({
   },
   meeting(e) { this.setData({ 'order.meeting': e.detail.value, meetingText: meeting.summary(e.detail.value) }); },
   doctor(e) { this.setData({ 'order.doctorId': e.detail.item.id, 'order.doctorName': e.detail.item.name || '' }); },
-  guide(e) { this.setData({ 'order.guideId': e.detail.item.id, 'order.guideName': e.detail.item.name || '' }); },
-  need(e) { this.setData({ needId: e.detail.value, 'order.notes': e.detail.item.label }); },
-  budget(e) { this.setData({ budgetId: e.detail.value, 'order.budgetMin': e.detail.item.min, 'order.budgetMax': e.detail.item.max }); },
+  guide(e) {
+    const item = e.detail.item;
+    this.setData({
+      'order.guideId': item.id, 'order.guideName': item.name || '',
+      'order.providerPickMode': item.id ? 'direct' : 'platform',
+    });
+  },
+  registration(e) {
+    const item = e.detail.item;
+    this.setData({ registrationStatus: item.id, registrationLabel: item.label, 'order.registrationStatus': item.id });
+  },
+  need(e) { this.setData({ needId: e.detail.value, 'order.patientNeeds': e.detail.item.label }); },
+  departure(e) { this.setData({ 'order.departureAddress': e.detail.value }); },
+  notes(e) { this.setData({ 'order.notes': e.detail.value }); },
+  consent(e) {
+    const key = e.currentTarget.dataset.key;
+    this.setData({ ['order.' + key]: e.detail.value });
+  },
   pickDate(e) { this.setData({ date: e.detail.value, 'order.visitAt': e.detail.value + ' ' + this.data.time }); },
   pickTime(e) { this.setData({ time: e.detail.value, 'order.visitAt': this.data.date ? this.data.date + ' ' + e.detail.value : '' }); },
-  toggle(e) { const key = e.currentTarget.dataset.key; const selected = { ...this.data.selected, [key]: !this.data.selected[key] }; const labels = { register: '陪同挂号', waiting: '候诊陪同', guidance: '检查引导' }; const serviceItems = Object.keys(selected).filter(k => selected[k]).map(k => labels[k]); this.setData({ selected, 'order.serviceItems': serviceItems, serviceItemsText: serviceItems.join('、') }); },
-  next() { const { step, order } = this.data; if (step === 1 && !order.patientId) return ui.notify(new Error('请选择服务对象；可在用户绑定中添加家人')); if (step === 2 && (!order.hospitalId || !order.department || !order.visitAt || this.data.doctorLoading)) return ui.notify(new Error('请选择医院、科室和日期')); if (step === 2 && meeting.validate(order.meeting)) return ui.notify(new Error(meeting.validate(order.meeting))); if (step === 3 && !order.serviceItems.length) return ui.notify(new Error('请至少选择一项服务')); this.setData({ step: Math.min(step + 1, 4) }); },
+  pickMeetTime(e) { this.setData({ meetTime: e.detail.value, 'order.expectedMeetTime': this.data.date ? this.data.date + ' ' + e.detail.value : '' }); },
+  next() {
+    const { step, order } = this.data;
+    if (step === 1 && !order.patientId) return ui.notify(new Error('请选择服务对象；可在绑定管理中代建档'));
+    if (step === 2 && (!order.hospitalId || !order.department || !order.visitAt || this.data.doctorLoading)) return ui.notify(new Error('请选择医院、科室和日期'));
+    if (step === 2 && meeting.validate(order.meeting)) return ui.notify(new Error(meeting.validate(order.meeting)));
+    if (step === 3 && !order.packageId) return ui.notify(new Error('请选择服务套餐'));
+    this.setData({ step: Math.min(step + 1, 4) });
+  },
   previous() { this.setData({ step: Math.max(this.data.step - 1, 1) }); },
   changeCity() { this.returningFromCity = true; ui.open('/pages/location/index'); },
-  onShow() { this.hidden = false; if (this.returningFromFamily) { this.returningFromFamily = false; this.refresh(); } if (this.returningFromCity) { this.returningFromCity = false; this.invalidateAdvice(); this.setData({ 'order.hospitalId': '', 'order.hospital': '', 'order.department': '', 'order.doctorId': '', 'order.doctorName': '', 'order.guideId': '', 'order.guideName': '', 'order.meeting': { type: '', detail: '' }, meetingText: '尚未约定', adviceOpen: false, symptomText: '', departmentAdvice: '', adviceError: '', departments: [], doctors: [] }); this.refresh(); } },
+  onShow() {
+    this.hidden = false;
+    if (this.returningFromFamily) { this.returningFromFamily = false; this.refresh(); }
+    if (this.returningFromCity) {
+      this.returningFromCity = false;
+      this.invalidateAdvice();
+      this.setData({
+        'order.hospitalId': '', 'order.hospital': '', 'order.department': '', 'order.doctorId': '',
+        'order.doctorName': '', 'order.guideId': '', 'order.guideName': '',
+        'order.meeting': { type: '', detail: '' }, meetingText: '尚未约定',
+        adviceOpen: false, symptomText: '', departmentAdvice: '', adviceError: '', departments: [], doctors: [],
+      });
+      this.refresh();
+    }
+  },
   onHide() { this.hidden = true; this.invalidateAdvice(); },
   onUnload() { this.hidden = true; this.invalidateAdvice(); this.refreshGeneration = (this.refreshGeneration || 0) + 1; },
-  async submit() { if (this.data.busy) return; if (!this.data.budgetId) return ui.notify(new Error('请选择预算')); this.setData({ busy: true }); try { const order = await store.createOrder({ ...this.data.order, city: location.get().city }); wx.showToast({ title: '预约已提交' }); wx.redirectTo({ url: '/pages/detail/index?id=' + encodeURIComponent(order.id) }); } catch (error) { ui.notify(error); } finally { this.setData({ busy: false }); } },
+  async submit() {
+    if (this.data.busy) return;
+    const { order } = this.data;
+    if (!order.packageId) return ui.notify(new Error('请选择服务套餐'));
+    if (!order.amountCents) return ui.notify(new Error('套餐价格尚未配置，暂不可下单'));
+    this.setData({ busy: true });
+    try {
+      const created = await store.createOrder({ ...order, city: location.get().city });
+      wx.showToast({ title: '预约已提交' });
+      wx.redirectTo({ url: '/pages/detail/index?id=' + encodeURIComponent(created.id) });
+    } catch (error) { ui.notify(error); }
+    finally { this.setData({ busy: false }); }
+  },
 });

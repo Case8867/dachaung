@@ -1,38 +1,109 @@
-# 安程医伴微信小程序
+# 安程医伴微信小程序 + 运营管理后台
 
-产品名称候选为“安程医伴”。微信公众平台名称注册状态尚未核验，发布前需人工核名；不得据此认定名称可注册或未被注册。小程序源码位于 `miniprogram/`，AppID 以 `project.config.json` 为准。
+产品名称候选为“安程医伴”。微信公众平台名称注册状态尚未核验，发布前需人工核名；不得据此认定名称可注册或未被注册。小程序源码位于 `miniprogram/`，后端位于 `backend/`，管理员 Web 位于 `admin-web/`，AppID 以 `project.config.json` 为准。
 
-## 本次改动
+## 目录
 
-- 深青绿主色、深色文字、清晰边框和实色选中项，增强按钮与内容辨识度。
-- “消息”改为“AI 助手”：可发文字、选择常用问题、查看本机会话历史，同时进入陪诊师聊天。
-- 业务表单使用原生滚轮选择：服务对象、医院、科室、医生、陪诊师、预算、协助事项、提醒与评价；病历标题使用列表选择。聊天保留文字与常用语。
-- 新增主动定位、手动省市区选择、当地医院/医生与陪诊师列表。拒绝定位仍可使用手选城市；医院切换清空原科室/医生，城市切换清空原医院。
-- 预约科室旁可主动描述需求获取 AI 科室参考，再自行选择科室；见面地点支持门诊大厅、医院正门和其他地点，接单后双方确认，修改后重新确认。
-- 订单列表与详情的对方姓名旁增加电话入口，陪诊师联系下单客户；取消订单使用大字描边按钮。电话仅在接单后至服务结束前可用，演示模式不拨真实号码。
-- 陪诊师登录后可使用定向预约、待接单、履约和订单聊天；“我的”工作台和直接切换角色入口已删除。
-- “我的”顶部显示“登录 / 注册”；进入后选择用户或陪诊师，支持手机号验证码 / 密码登录、手机号验证后自定义密码注册、找回密码与退出。正式陪诊师须由后端审核通过后登录。
-- 普通账号统一为“用户”，微信手机号由服务端验证后用于账号匹配。绑定需目标方确认，授予请求方单向代目标方预约权限；病历和提醒仍只对本人开放。
-- 病历分享入口与客户端授权调用已移除；病历存储服务仍未配置。
+```
+miniprogram/        原生小程序（24 个页面、自定义 tabBar）
+admin-web/          管理员 Web（Vue 3 + Vite + TS + Element Plus，独立工程）
+backend/            FastAPI + SQLAlchemy 后端（SQLite 开发 / MySQL 生产）
+  app/core/         配置、鉴权、状态机、金额、时间、迁移、权限、审计、序列化
+  app/models/       账号、业务、目录、就诊人与授权、套餐价格、支付、履约、健康档案、用药、后台
+  app/services/     领域服务（订单、支付、目录、病历、档案批次、用药、日报、结算、后台、目录维护、陪诊师审核……）
+  app/routers/      REST 接口（/api/v1 业务 + /api/v1/admin 后台），统一信封
+  app/migrations/   编号迁移（create_all 之后执行；生产关自动建表也能补齐）
+  app/jobs/         定时任务进程（python -m app.jobs.runner）
+  data/             directory.json（目录导入源）、本地上传图片
+  scripts/          init_db、seed、seed_catalog、seed_pricing、approve_guide、grant_staff、verify_frontend
+docs/               业务复盘、决策记录、改造方案、管理端接口审查与验证记录
+tests/              小程序 Node 测试（mock wx 跑页面与 store 行为）
+```
 
-## 直接体验
+## 本地运行
 
-默认 `miniprogram/config.js` 为 `mode: 'demo'`，使用设备本地示例流程。先在“我的”选择身份并注册，演示验证码为 `123456`，再使用验证码或密码登录。演示账号和密码只在当前运行内存中，重启后重新注册，不发送真实短信，请勿使用真实密码。陪诊师演示注册直接可预览，不代表正式审核。切换至 `mode: 'api'` 才会请求服务端，接口失败不会回退演示。定位、城市/医院搜索和省市区手动选择可用于浏览目录；真实跨账号预约和聊天需连接服务并使用有效账号。
+```powershell
+cd backend
+.\.venv\Scripts\python.exe scripts\init_db.py     # 建表 + 迁移 + 导入目录 + 套餐定义
+.\.venv\Scripts\python.exe scripts\seed_pricing.py --normal 199 --full 399 --commission 12
+.\.venv\Scripts\python.exe scripts\seed.py        # 可选：演示账号与订单
+.\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m app.jobs.runner     # 另开一个进程跑超时/自动完成
+```
 
-## 连接服务
+`--normal/--full` 与 `--commission` 是【待配置】的商业参数，脚本要求显式传值，代码里没有默认价格；未配置价格时下单会返回 409。
 
-小程序连接独立后端工程 [../backend](../backend/README.md)。现有参考后端包含旧微信身份、预约、单向绑定、订单权限和人工聊天等能力。**本次只改前端与对接文档；四个新手机号账号接口、三个地点/电话接口及新版订单字段尚未在后端实现，需按契约开发后联调。科室 AI 参考复用既有 `/agent/reply`。**完整契约见 [小程序后端对接文档](../docs/miniapp/backend-integration.md)，运行说明见后端 [README](../backend/README.md)。
+小程序 `miniprogram/config.js` 默认 `mode: 'api'`，指向 `http://127.0.0.1:8000/api/v1`；在微信开发者工具勾选“不校验合法域名”后可直接联调。`mode: 'demo'` 仍保留本地示例流程，但**新功能只实现 api 分支**，demo 仅用于无服务演示目录与最小闭环。
 
-旧微信手机号授权和绑定查询需配置 `PHONE_LOOKUP_SECRET` 和微信服务端凭证；新账号流程还需后端短信服务和密码存储实现。尚未提供真实 AI/地图账号，默认不会调用这些服务。连接前设置实际 HTTPS 地址、微信合法域名和定位隐私指引。上线前需完成安卓/iPhone、定位授权、真实账号登录、智能体及双设备聊天联调。当前没有部署或发布。
+演示账号（`scripts/seed.py`）：普通用户 `13800138000` / `Demo@12345`，陪诊师 `13700137000` / `Demo@12345`。演示密码仅用于本地。
+
+## 后端接口约定
+
+- 统一信封 `{"code": 0, "message": "ok", "data": ...}`；失败时 `code` 为 HTTP 状态码。
+- 数据库列 `snake_case`，接口字段 `camelCase`；金额一律整数分（`*_cents`）。
+- 时间为北京时间 `YYYY-MM-DD HH:mm` 出入参，库内存 UTC；解析统一走 `app/core/timeutil.py`。
+- 订单主状态见 `app/core/states.py`（手册 9 态）；支付、挂号、结算状态是独立列，不挤在 `status` 里。
+- 目录（医院/院区/科室/挂号渠道/陪诊师）运行时读数据库，`backend/data/directory.json` 只是导入源；改目录后重跑 `scripts/seed_catalog.py`。
+- 支付：`PAYMENT_CHANNEL=mock` 时客户端拿到 `mockCallback` 回传 `/payments/callback/mock` 即可完成闭环；`wechat` 通道仅有骨架，生产校验会强制要求它，因此真实收款前必须先实现并核验资金流。
+- 定时任务：邀请/代付超时、未支付关闭、迟到与重匹配、完成自动确认、用药任务与三档提醒、20:00 日报，都在 `app/jobs`，测试直接给时间调用 `tick()`。
+- 健康档案：`/upload-batches` 上传照片 → 按报告分组调用 `/upload-batches/{id}/confirm` → 待确认夹补日期/类型 → `/records/{id}/confirm` 归档；就诊日期必须由用户填写。
+- 后台：`/api/v1/admin/*` 需要 `users.staff_role`（用 `scripts/grant_staff.py` 设置）；写操作全部落 `audit_logs`；订单接口默认不返回病历、AI 对话与健康档案。
+
+## 管理后台（admin-web）
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe scripts\init_db.py
+.\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000
+# 给一个已注册账号开岗位（admin/operator/support/finance/auditor）
+.\.venv\Scripts\python.exe scripts\grant_staff.py <user_id> --role admin
+
+cd admin-web
+npm install
+npm run dev      # http://127.0.0.1:5173 ，/api 代理到 127.0.0.1:8000
+```
+
+8 个菜单：工作台、订单管理、陪诊师管理、医院目录、套餐与价格、售后管理、财务管理、系统管理。
+前端菜单按岗位过滤，**接口仍由后端 `require_staff` 校验**；改价只能新增版本，退款只走原渠道并校验余额，争议订单不自动结算，人工更换陪诊师需用户在小程序确认。详见 [admin-web/README.md](admin-web/README.md)。
+
+## M7 上线准备（仅审查阶段）
+
+当前处于 **M7 阶段一：上线前审查**，未接入真实支付。审查结论与待办：
+
+- [上线风险报告](docs/m7/2026-12-09-launch-risk-report.md)
+- [微信支付资金模式选择说明](docs/m7/wechat-pay-fund-flow-decision.md)（**待经营主体与陪诊师签约形式确认**）
+- [MySQL 迁移风险报告](docs/m7/mysql-migration-risk.md)
+- [生产条件差距表](docs/m7/production-gap-matrix.md)
+- [分阶段实施计划](docs/m7/phased-plan.md)
+
+```powershell
+# 两个可复现的审查工具
+backend\.venv\Scripts\python.exe tools\mysql-compat-check.py
+python tools\check-repo-hygiene.py
+```
+
+已知阻塞：`WechatPayChannel` 三个方法均为 503；`v0004` 的 `CAST(... AS INTEGER)` 在 MySQL 上必失败；本机 MySQL 因缺 VC++ 2013 运行库无法启动，MySQL 尚未实测。
 
 ## 验证
 
 ```powershell
+cd backend; .\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
 node --test --test-isolation=none tests/*.test.js
 python tools/check-project.py
 ./tools/check-wxml.ps1
+
+cd admin-web
+npm run typecheck
+npm test
+npm run build
 ```
 
-后端集成测试与 HTTP 冒烟检查在 `D:\Project\innovate\backend` 执行 `npm test` 和 `npm run smoke`。
+当前结果与逐项说明见 [docs/miniapp/test-report.md](docs/miniapp/test-report.md) 与 [docs/admin/test-report.md](docs/admin/test-report.md)；改造方案见 [docs/analysis/2026-12-08-manual-v1-gap-and-change-plan.md](docs/analysis/2026-12-08-manual-v1-gap-and-change-plan.md)，接口审查见 [docs/admin/2026-12-09-admin-api-review.md](docs/admin/2026-12-09-admin-api-review.md)。
 
-`tools/check-project.py --compiler-dir <微信工具内的 wcc-exec 目录>` 可额外调用官方 WXML/WXSS 编译器。完整验证记录见 [docs/miniapp/test-report.md](docs/miniapp/test-report.md)。
+## 尚未完成（上线门禁）
+
+- 微信支付通道只有接口骨架（`WechatPayChannel`），必须实现 JSAPI 下单/验签/退款并核验资金流后才能真实收款。
+- 订阅消息、OCR/文档识别、大模型知识库未接入：日报/提醒只写站内消息，识别结果如实返回"待人工确认"。
+- 风险规则与知识库需专业审核后录入；首期不自动产出风险等级。
+- 管理端未做浏览器 E2E 与真机联调；指标报表、监控告警、AI 会话服务端持久化仍未实现。
+- 生产库迁移与部署未验证；未做微信开发者工具编译与真机联调。

@@ -147,9 +147,9 @@ test.describe('redesigned navigation and assistant', () => {
       const page = mount('pages/orders/index.js'); page.refresh();
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(page.data.listing.visible[0].timeText, '08:30');
-      page.filter({ currentTarget: { dataset: { value: 'pending' } } });
+      page.filter({ currentTarget: { dataset: { value: 'WAIT_PROVIDER' } } });
       assert.equal(page.data.listing.visible.length, 0);
-      page.filter({ currentTarget: { dataset: { value: 'completed' } } });
+      page.filter({ currentTarget: { dataset: { value: 'COMPLETED' } } });
       assert.equal(page.data.listing.visible[0].id, 'two');
       page.filter({ currentTarget: { dataset: { value: 'all' } } });
       assert.equal(page.data.listing.visible.length, 2);

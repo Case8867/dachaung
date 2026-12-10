@@ -6,7 +6,8 @@ const api = require('../miniprogram/utils/api');
 
 test.describe('order meeting and telephone coordination', () => {
   let storage, previousMode;
-  const appointment = extra => ({ patientName: '本人', hospital: '示例医院', department: '内科', visitAt: '2026-12-01 09:00', serviceItems: ['陪同挂号'], budgetMin: 100, budgetMax: 200, ...extra });
+  const appointment = extra => ({ patientId: 'patient_self', packageId: 'pkg_normal', hospitalId: 'hospital_pumch_bj', hospital: '示例医院', department: '内科', visitAt: '2026-12-01 09:00', serviceItems: ['陪同挂号'], ...extra });
+  const pay = async (orderId) => { storage.set('demoRole', 'user'); await store.payOrder(orderId); };
   test.beforeEach(() => {
     previousMode = config.mode; config.mode = 'demo'; storage = new Map([['demoRole', 'user'], ['sessionToken', 'test-session']]);
     global.wx = { getStorageSync: key => storage.get(key), setStorageSync: (key, value) => storage.set(key, structuredClone(value)) };
@@ -32,6 +33,8 @@ test.describe('order meeting and telephone coordination', () => {
     assert.equal(typeof store.confirmMeeting, 'function');
     const order = await store.createOrder(appointment({ meeting: { type: 'main_entrance', detail: '东侧服务台' } }));
     storage.set('demoRole', 'guide'); await store.acceptOrder(order.id);
+    await pay(order.id);
+    storage.set('demoRole', 'guide');
     let updated = await store.confirmMeeting(order.id, 1);
     assert.deepEqual(updated.meeting.confirmedBy, ['user', 'guide']);
     updated = await store.updateMeeting(order.id, { type: 'custom', detail: '门诊二楼电梯旁', expectedRevision: 1 });
@@ -58,7 +61,9 @@ test.describe('order meeting and telephone coordination', () => {
 
   test('saving an unchanged normalized meeting preserves both confirmations and its revision', async () => {
     const created = await store.createOrder(appointment({ meeting: { type: 'outpatient_lobby', detail: '一层服务台旁' } }));
-    storage.set('demoRole', 'guide'); await store.acceptOrder(created.id); await store.confirmMeeting(created.id, 1);
+    storage.set('demoRole', 'guide'); await store.acceptOrder(created.id);
+    await pay(created.id);
+    storage.set('demoRole', 'guide'); await store.confirmMeeting(created.id, 1);
     storage.set('demoRole', 'user');
     const unchanged = await store.updateMeeting(created.id, { type: 'outpatient_lobby', detail: ' 一层服务台旁 ', expectedRevision: 1 });
     assert.equal(unchanged.meeting.revision, 1); assert.deepEqual(unchanged.meeting.confirmedBy, ['user', 'guide']);
@@ -81,6 +86,8 @@ test.describe('order meeting and telephone coordination', () => {
     const order = await store.createOrder(appointment({ patientName: '代预约的母亲', guideId: 'guide-demo' }));
     await assert.rejects(store.getOrderContact(order.id), /接单/);
     storage.set('demoRole', 'guide'); await store.acceptOrder(order.id);
+    await pay(order.id);
+    storage.set('demoRole', 'guide');
     const customer = await store.getOrderContact(order.id);
     assert.equal(customer.role, 'user'); assert.notEqual(customer.name, '代预约的母亲');
     assert.equal(customer.demo, true); assert.equal(customer.phoneNumber, undefined);

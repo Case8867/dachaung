@@ -94,7 +94,17 @@ test.describe('coordination page behavior', () => {
   test('a chosen meeting reaches the created order through the booking submit action', async () => {
     const page = form();
     page.meeting({ detail: { value: { type: 'custom', detail: '门诊楼服务台旁' } } });
-    page.setData({ budgetId: '100', 'order.visitAt': '2026-12-01 09:00', 'order.budgetMin': 100, 'order.budgetMax': 200, 'order.patientName': '本人' });
+    page.setData({
+      'order.patientId': 'patient_self',
+      'order.packageId': 'pkg_normal',
+      'order.packageName': '普通门诊陪诊',
+      'order.amountCents': 19900,
+      'order.serviceItems': ['陪同挂号'],
+      date: '2026-12-01',
+      time: '09:00',
+      'order.visitAt': '2026-12-01 09:00',
+      'order.patientName': '本人',
+    });
     let redirected = ''; global.wx.redirectTo = options => { redirected = options.url; };
     await page.submit();
     const created = (await store.listOrders())[0];
@@ -102,8 +112,9 @@ test.describe('coordination page behavior', () => {
     assert.match(redirected, /\/pages\/detail\/index\?id=/); assert.equal(page.data.busy, false);
   });
   test('detail saves the selected location and the other participant confirms that version', async () => {
-    const created = await store.createOrder({ hospital: '示例医院', department: '内科', visitAt: '2026-12-01 09:00', budgetMin: 100, budgetMax: 200, serviceItems: ['陪同挂号'], meeting: { type: 'main_entrance', detail: '' } });
-    storage.set('demoRole', 'guide'); await store.acceptOrder(created.id); storage.set('demoRole', 'user');
+    const created = await store.createOrder({ patientId: 'patient_self', packageId: 'pkg_normal', hospitalId: 'hospital_pumch_bj', hospital: '示例医院', department: '内科', visitAt: '2026-12-01 09:00', serviceItems: ['陪同挂号'], meeting: { type: 'main_entrance', detail: '' } });
+    storage.set('demoRole', 'guide'); await store.acceptOrder(created.id);
+    storage.set('demoRole', 'user'); await store.payOrder(created.id);
     const page = mount('pages/detail/index'); page.onLoad({ id: created.id }); page.onShow(); await tick();
     page.editMeeting(); page.meeting({ detail: { value: { type: 'custom', detail: '门诊楼服务台旁' } } }); await page.saveMeeting(); await tick();
     assert.equal(page.data.meetingEditing, false); assert.equal(page.data.order.meeting.revision, 2); assert.match(page.data.order.meetingText, /服务台/);

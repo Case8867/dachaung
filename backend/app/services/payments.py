@@ -1,0 +1,464 @@
+"""支付、家属代付、退款与超时关闭（手册 §8.3–8.5、§10、§21.3）。
+
+约定：
+- 支付结果只认服务端回调/查单，客户端"支付成功"仅用于跳转；
+- 幂等靠业务唯一键（`idempotency_key`、`merchant_trade_no`、`payment_callbacks.channel+trade_no`）；
+- 订单关闭后到达的成功回调记为 late 并自动转退款，不复活订单。
+"""
+
+import hashlib
+import json
+import secrets
+from datetime import timedelta
+
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from app.core import permissions, states
+from app.core.config import get_settings
+from app.core.responses import ApiError
+from app.core.security import new_id, utcnow
+from app.models import Order, OrderEvent, Refund, User
+from app.models import payment as pay
+from app.services import payment_channel
+
+
+def _channel():
+    return payment_channel.get_channel()
+
+
+def _require_order_payer(db: Session, viewer: User, order: Order, payment_type: str) -> str:
+    if payment_type == pay.PAYMENT_FAMILY:
+        permissions.require_permission(
+            db, viewer, order.patient_id, permissions.ORDER_PAY, "未被授权为该订单代付"
+        )
+        return viewer.id
+    if order.owner_id != viewer.id:
+        raise ApiError(403, "仅下单人可支付该订单")
+    return viewer.id
+
+
+def payment_payload(payment: pay.PaymentOrder, prepay: dict) -> dict:
+    return {
+        "paymentId": payment.id,
+        "status": payment.status,
+        "amountCents": payment.amount_cents,
+        "paymentType": payment.payment_type,
+        "channel": payment.channel,
+        "merchantTradeNo": payment.merchant_trade_no,
+        "mock": bool(prepay.get("mock")),
+        "payParams": prepay.get("payParams"),
+        "mockCallback": prepay.get("mockCallback"),
+    }
+
+
+def create_payment(
+    db: Session,
+    viewer: User,
+    order: Order,
+    payment_type: str = pay.PAYMENT_SELF,
+    payer_id: str = "",
+    amount_cents: int | None = None,
+) -> tuple[pay.PaymentOrder, dict]:
+    if payment_type == pay.PAYMENT_UPGRADE:
+        # 升级差价：订单已支付并进入履约后仍可支付差价
+        if order.status not in (
+            states.ORDER_WAIT_SERVICE,
+            states.ORDER_IN_SERVICE,
+            states.ORDER_PENDING_CONFIRM,
+        ):
+            raise ApiError(409, "当前订单状态不可支付升级差价")
+    else:
+        if order.status != states.ORDER_WAIT_PAYMENT:
+            raise ApiError(409, "当前订单状态不可支付")
+        if order.payment_status == pay.PAYMENT_PAID:
+            raise ApiError(409, "订单已支付")
+    payer_user_id = payer_id or _require_order_payer(db, viewer, order, payment_type)
+
+    idempotency_key = f"{order.id}:{payment_type}:{payer_user_id}"
+    existing = db.scalar(
+        select(pay.PaymentOrder).where(pay.PaymentOrder.idempotency_key == idempotency_key)
+    )
+    if existing is not None:
+        if existing.status == pay.PAYMENT_PAID:
+            raise ApiError(409, "订单已支付")
+        if existing.status in (pay.PAYMENT_UNPAID, pay.PAYMENT_PAYING, pay.PAYMENT_PAY_FAILED):
+            channel = _channel()
+            prepay = channel.create_prepay(existing)
+            existing.status = pay.PAYMENT_PAYING
+            db.commit()
+            return existing, prepay
+
+    channel = _channel()
+    payment = pay.PaymentOrder(
+        id=new_id("pay"),
+        order_id=order.id,
+        payer_user_id=payer_user_id,
+        payment_type=payment_type,
+        amount_cents=amount_cents
+        if amount_cents is not None
+        else order.amount_cents + (
+            order.upgrade_amount_cents if payment_type == pay.PAYMENT_UPGRADE else 0
+        ),
+        channel=channel.name,
+        merchant_trade_no="amc" + secrets.token_hex(10),
+        idempotency_key=idempotency_key,
+        status=pay.PAYMENT_PAYING,
+        expires_at=order.pay_deadline_at,
+    )
+    db.add(payment)
+    db.flush()
+    prepay = channel.create_prepay(payment)
+    payment.prepay_json = prepay
+    db.commit()
+    return payment, prepay
+
+
+def pay_order(db: Session, viewer: User, order: Order) -> dict:
+    payment, prepay = create_payment(db, viewer, order, pay.PAYMENT_SELF)
+    return payment_payload(payment, prepay)
+
+
+def payment_status(db: Session, viewer: User, order: Order) -> dict:
+    if order.owner_id != viewer.id and not permissions.has_permission(
+        db, viewer, order.patient_id, permissions.ORDER_PAY
+    ):
+        raise ApiError(403, "无权查看该订单支付状态")
+    payment = db.scalar(
+        select(pay.PaymentOrder)
+        .where(pay.PaymentOrder.order_id == order.id)
+        .order_by(pay.PaymentOrder.created_at.desc())
+    )
+    effective = order.payment_status
+    if payment is not None and order.payment_status in (
+        pay.PAYMENT_UNPAID,
+        pay.PAYMENT_PAY_FAILED,
+    ):
+        effective = payment.status
+    return {
+        "orderStatus": order.status,
+        "paymentStatus": effective,
+        "amountCents": order.amount_cents,
+        "payDeadlineAt": order.pay_deadline_at.isoformat() + "Z"
+        if order.pay_deadline_at
+        else None,
+        "paymentId": payment.id if payment else "",
+        "paidAt": payment.paid_at.isoformat() + "Z" if payment and payment.paid_at else None,
+        "remainingSeconds": max(
+            0,
+            int((order.pay_deadline_at - utcnow()).total_seconds())
+            if order.pay_deadline_at
+            else 0,
+        ),
+    }
+
+
+def create_family_request(
+    db: Session, viewer: User, order: Order, payer_user_id: str
+) -> dict:
+    if order.owner_id != viewer.id:
+        raise ApiError(403, "仅下单人可发起代付")
+    if order.status != states.ORDER_WAIT_PAYMENT:
+        raise ApiError(409, "当前订单状态不可代付")
+    settings = get_settings()
+    payer = db.get(User, payer_user_id or "")
+    if payer is None or payer.role != "user":
+        raise ApiError(404, "代付账号不存在")
+    permissions.require_permission(
+        db, payer, order.patient_id, permissions.ORDER_PAY, "该家属未获得订单代付权限"
+    )
+    # 同一订单只保留一条待支付请求，重新选择付款人即作废旧请求
+    stale = db.scalars(
+        select(pay.FamilyPaymentRequest).where(
+            pay.FamilyPaymentRequest.order_id == order.id,
+            pay.FamilyPaymentRequest.status == pay.REQUEST_PENDING,
+        )
+    ).all()
+    for row in stale:
+        row.status = pay.REQUEST_CANCELLED
+    request = pay.FamilyPaymentRequest(
+        id=new_id("famipay"),
+        order_id=order.id,
+        requester_user_id=viewer.id,
+        payer_user_id=payer.id,
+        amount_cents=order.amount_cents,
+        status=pay.REQUEST_PENDING,
+        expires_at=utcnow() + timedelta(minutes=settings.family_pay_request_minutes),
+    )
+    db.add(request)
+    db.commit()
+    return {
+        "id": request.id,
+        "orderId": order.id,
+        "payerUserId": payer.id,
+        "payerName": payer.name,
+        "amountCents": request.amount_cents,
+        "status": request.status,
+        "expiresAt": request.expires_at.isoformat() + "Z",
+    }
+
+
+def pay_family_request(db: Session, viewer: User, request_id: str) -> dict:
+    request = db.get(pay.FamilyPaymentRequest, request_id)
+    if request is None:
+        raise ApiError(404, "代付请求不存在")
+    if request.payer_user_id != viewer.id:
+        raise ApiError(403, "仅指定家属可支付该请求")
+    if request.status != pay.REQUEST_PENDING:
+        raise ApiError(409, "代付请求已失效")
+    if request.expires_at <= utcnow():
+        request.status = pay.REQUEST_EXPIRED
+        db.commit()
+        raise ApiError(409, "代付请求已超时，请重新发起")
+    order = db.get(Order, request.order_id)
+    if order is None:
+        raise ApiError(404, "订单不存在")
+    payment, prepay = create_payment(db, viewer, order, pay.PAYMENT_FAMILY, viewer.id)
+    return payment_payload(payment, prepay)
+
+
+def _mark_paid(db: Session, payment: pay.PaymentOrder, order: Order) -> None:
+    payment.status = pay.PAYMENT_PAID
+    payment.paid_at = utcnow()
+    if payment.payment_type == pay.PAYMENT_UPGRADE:
+        # 差价支付：套餐升级，不改主状态与支付状态
+        from app.services.upgrade import apply_upgrade
+
+        apply_upgrade(db, order, payment.amount_cents)
+        return
+    order.payment_status = pay.PAYMENT_PAID
+    order.paid_at = payment.paid_at
+    if order.status == states.ORDER_WAIT_PAYMENT:
+        order.status = states.ORDER_WAIT_SERVICE
+        db.add(
+            OrderEvent(
+                id=new_id("event"),
+                order_id=order.id,
+                title="支付成功，等待陪诊师履约",
+                by_name="系统",
+                event_type="payment_paid",
+                source="system",
+            )
+        )
+    pending_request = db.scalar(
+        select(pay.FamilyPaymentRequest).where(
+            pay.FamilyPaymentRequest.order_id == order.id,
+            pay.FamilyPaymentRequest.status == pay.REQUEST_PENDING,
+        )
+    )
+    if pending_request is not None:
+        pending_request.status = pay.REQUEST_PAID
+        pending_request.paid_at = payment.paid_at
+
+
+def _refund_late_payment(db: Session, payment: pay.PaymentOrder, order: Order, reason: str) -> None:
+    channel = _channel()
+    result = channel.refund(payment, payment.amount_cents)
+    db.add(
+        Refund(
+            id=new_id("refund"),
+            order_id=order.id,
+            payment_id=payment.id,
+            amount_cents=payment.amount_cents,
+            reason=reason,
+            status=pay.PAYMENT_REFUND_PENDING,
+            channel_refund_no=result.get("refundNo", ""),
+        )
+    )
+    payment.status = pay.PAYMENT_REFUND_PENDING
+
+
+def refund_order(db: Session, order: Order, amount_cents: int, reason: str) -> Refund | None:
+    """按原支付渠道退款；金额不得超过已收金额。"""
+    payment = db.scalar(
+        select(pay.PaymentOrder).where(
+            pay.PaymentOrder.order_id == order.id,
+            pay.PaymentOrder.status.in_([pay.PAYMENT_PAID, pay.PAYMENT_PARTIALLY_REFUNDED]),
+        )
+    )
+    if payment is None or amount_cents <= 0:
+        return None
+    if amount_cents > payment.amount_cents:
+        raise ApiError(422, "退款金额超过已收金额")
+    channel = _channel()
+    result = channel.refund(payment, amount_cents)
+    refund = Refund(
+        id=new_id("refund"),
+        order_id=order.id,
+        payment_id=payment.id,
+        amount_cents=amount_cents,
+        reason=reason,
+        status=pay.PAYMENT_REFUNDED,
+        channel_refund_no=result.get("refundNo", ""),
+    )
+    db.add(refund)
+    payment.status = (
+        pay.PAYMENT_REFUNDED
+        if amount_cents >= payment.amount_cents
+        else pay.PAYMENT_PARTIALLY_REFUNDED
+    )
+    order.payment_status = payment.status
+    return refund
+
+
+def handle_callback(db: Session, channel_name: str, payload: dict) -> dict:
+    settings = get_settings()
+    if channel_name != settings.payment_channel:
+        raise ApiError(422, "支付通道不匹配")
+    channel = _channel()
+    if not channel.verify_callback(payload):
+        raise ApiError(400, "回调验签失败")
+
+    merchant_trade_no = str(payload.get("merchantTradeNo") or "")
+    trade_no = str(payload.get("tradeNo") or "")
+    amount_cents = int(payload.get("amountCents") or 0)
+    result_status = str(payload.get("status") or "SUCCESS").upper()
+    if not merchant_trade_no or not trade_no:
+        raise ApiError(422, "回调缺少交易号")
+
+    payment = db.scalar(
+        select(pay.PaymentOrder).where(pay.PaymentOrder.merchant_trade_no == merchant_trade_no)
+    )
+    if payment is None:
+        raise ApiError(404, "支付单不存在")
+    if payment.amount_cents != amount_cents:
+        raise ApiError(422, "回调金额与支付单不一致")
+
+    duplicate = db.scalar(
+        select(pay.PaymentCallback).where(
+            pay.PaymentCallback.channel == channel_name,
+            pay.PaymentCallback.trade_no == trade_no,
+        )
+    )
+    if duplicate is not None:
+        return {"handled": True, "duplicate": True}
+
+    order = db.get(Order, payment.order_id)
+    if order is None:
+        raise ApiError(404, "订单不存在")
+
+    callback = pay.PaymentCallback(
+        id=new_id("callback"),
+        channel=channel_name,
+        trade_no=trade_no,
+        merchant_trade_no=merchant_trade_no,
+        body_hash=hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest(),
+        verified=True,
+        raw_status=result_status,
+        handled_at=utcnow(),
+    )
+    db.add(callback)
+
+    if result_status != "SUCCESS":
+        payment.status = pay.PAYMENT_PAY_FAILED
+        db.commit()
+        return {"handled": True, "paid": False}
+
+    if payment.status == pay.PAYMENT_PAID:
+        db.commit()
+        return {"handled": True, "duplicate": True}
+
+    if order.status in (states.ORDER_CANCELLED,) or order.status == states.ORDER_COMPLETED:
+        callback.late = True
+        _mark_paid(db, payment, order)
+        _refund_late_payment(db, payment, order, "订单已关闭后的迟到支付")
+        db.commit()
+        return {"handled": True, "paid": True, "late": True}
+
+    _mark_paid(db, payment, order)
+    db.commit()
+    return {"handled": True, "paid": True}
+
+
+def close_expired_orders(db: Session, now=None) -> int:
+    """接单后超过 2 小时未支付 → 关闭订单并释放陪诊师（手册 §8.3）。"""
+    moment = now or utcnow()
+    rows = db.scalars(
+        select(Order).where(
+            Order.status == states.ORDER_WAIT_PAYMENT,
+            Order.payment_status != pay.PAYMENT_PAID,
+            Order.pay_deadline_at.is_not(None),
+            Order.pay_deadline_at <= moment,
+        )
+    ).all()
+    for order in rows:
+        order.status = states.ORDER_CANCELLED
+        order.settlement_status = "CLOSED_UNPAID"
+        db.add(
+            OrderEvent(
+                id=new_id("event"),
+                order_id=order.id,
+                title="超时未支付，订单已关闭",
+                by_name="系统",
+                event_type="payment_timeout",
+                source="system",
+            )
+        )
+        pending = db.scalars(
+            select(pay.FamilyPaymentRequest).where(
+                pay.FamilyPaymentRequest.order_id == order.id,
+                pay.FamilyPaymentRequest.status == pay.REQUEST_PENDING,
+            )
+        ).all()
+        for request in pending:
+            request.status = pay.REQUEST_EXPIRED
+    if rows:
+        db.commit()
+    return len(rows)
+
+
+def expire_family_requests(db: Session, now=None) -> int:
+    moment = now or utcnow()
+    rows = db.scalars(
+        select(pay.FamilyPaymentRequest).where(
+            pay.FamilyPaymentRequest.status == pay.REQUEST_PENDING,
+            pay.FamilyPaymentRequest.expires_at <= moment,
+        )
+    ).all()
+    for request in rows:
+        request.status = pay.REQUEST_EXPIRED
+    if rows:
+        db.commit()
+    return len(rows)
+
+
+def list_payments(db: Session, order: Order) -> list[dict]:
+    rows = db.scalars(
+        select(pay.PaymentOrder)
+        .where(pay.PaymentOrder.order_id == order.id)
+        .order_by(pay.PaymentOrder.created_at)
+    ).all()
+    return [
+        {
+            "id": row.id,
+            "paymentType": row.payment_type,
+            "amountCents": row.amount_cents,
+            "status": row.status,
+            "channel": row.channel,
+            "paidAt": row.paid_at.isoformat() + "Z" if row.paid_at else None,
+        }
+        for row in rows
+    ]
+
+
+def pending_family_request(db: Session, order: Order) -> dict | None:
+    row = db.scalar(
+        select(pay.FamilyPaymentRequest).where(
+            pay.FamilyPaymentRequest.order_id == order.id,
+            pay.FamilyPaymentRequest.status == pay.REQUEST_PENDING,
+            or_(
+                pay.FamilyPaymentRequest.expires_at.is_(None),
+                pay.FamilyPaymentRequest.expires_at > utcnow(),
+            ),
+        )
+    )
+    if row is None:
+        return None
+    payer = db.get(User, row.payer_user_id)
+    return {
+        "id": row.id,
+        "payerUserId": row.payer_user_id,
+        "payerName": payer.name if payer else "",
+        "amountCents": row.amount_cents,
+        "expiresAt": row.expires_at.isoformat() + "Z",
+    }

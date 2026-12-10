@@ -1,1 +1,27 @@
-<view class="page theme-work footer-space"><view wx:if="{{loading}}" class="empty">正在加载服务安排…</view><view wx:elif="{{error}}" class="error-text">{{error}}<button class="btn secondary" bindtap="refresh">重新加载</button></view><view wx:elif="{{!order}}" class="empty">订单不存在或无权查看</view><block wx:else><view class="service-order"><view class="title">{{order.hospital}}</view><view class="muted">{{order.department}} · {{order.visitAt}}</view><view class="muted">{{order.patientName}}</view></view><view class="section-title">服务节点</view><view class="service-timeline"><view wx:for="{{order.events}}" wx:key="index" class="service-event"><view class="service-dot"><ui-icon name="check" tone="green" size="{{13}}"/></view><view>{{item.title}}</view><view class="muted">{{item.at}} · {{item.by}}</view></view><view wx:if="{{order.status!=='completed'}}" class="service-event next-event"><view class="service-dot"></view><view>{{!order.arrived?'到达医院':!order.started?'开始陪诊':'完成交接'}}</view><view class="muted">{{!order.arrived?'到院后记录':!order.started?'开始服务时记录':'完成服务后记录'}}</view></view></view><view class="hint"><ui-icon name="info" size="{{17}}"/><text class="hint-copy">只记录服务节点，不替用户作医疗判断。</text></view><view wx:if="{{order.status!=='completed'}}" class="action-footer"><button wx:if="{{!order.arrived}}" class="btn blue-button" data-title="到达医院" bindtap="record" disabled="{{busy}}">记录到达医院<ui-icon name="arrow-right" tone="blue" size="{{20}}"/></button><button wx:elif="{{!order.started}}" class="btn blue-button" data-title="开始陪诊" bindtap="record" disabled="{{busy}}">开始陪诊<ui-icon name="arrow-right" tone="blue" size="{{20}}"/></button><view wx:else class="actions"><button class="btn secondary" data-title="添加服务节点" bindtap="record" disabled="{{busy}}">添加节点</button><button class="btn blue-button" data-title="完成交接" bindtap="record" disabled="{{busy}}">完成交接<ui-icon name="arrow-right" tone="blue" size="{{20}}"/></button></view></view></block></view>
+<view class="page theme-work footer-space">
+  <view wx:if="{{loading}}" class="empty">正在加载服务安排…</view>
+  <view wx:elif="{{error}}" class="error-text">{{error}}<button class="btn secondary" bindtap="refresh">重新加载</button></view>
+  <view wx:elif="{{!order}}" class="empty">订单不存在或无权查看</view>
+  <block wx:else>
+    <view class="service-order"><view class="title">{{order.hospital}}</view><view class="muted">{{order.department}} · {{order.visitAt}}</view><view class="muted">{{order.patientName}}<text wx:if="{{order.packageName}}"> · {{order.packageName}}</text></view><text class="tag">{{order.statusLabel}}</text></view>
+    <view wx:if="{{order.statusCode==='WAIT_PAYMENT'}}" class="hint"><ui-icon name="info" size="{{17}}"/><text class="hint-copy">用户尚未完成支付，支付后才能开始履约。</text></view>
+    <view class="section-title">服务节点</view>
+    <view class="service-timeline">
+      <view wx:for="{{order.events}}" wx:key="index" class="service-event"><view class="service-dot"><ui-icon name="check" tone="green" size="{{13}}"/></view><view>{{item.title}}</view><view class="muted">{{item.at}} · {{item.by}}<text wx:if="{{item.source==='manual'}}"> · 人工补录</text></view></view>
+      <view wx:if="{{order.canRecord}}" class="service-event next-event"><view class="service-dot"></view><view>{{order.nextLabel}}</view><view class="muted">{{order.nextHint}}</view></view>
+    </view>
+    <view wx:if="{{order.registrationStatus}}" class="info-row"><text class="info-label">挂号进度</text><text class="info-value">{{order.registrationLabel}}</text></view>
+    <view wx:if="{{order.departureAddress}}" class="info-row"><text class="info-label">实际出发地</text><text class="info-value">{{order.departureAddress}}</text></view>
+    <view class="section-title">取药凭证</view>
+    <view class="hint"><ui-icon name="info" size="{{17}}"/><text class="hint-copy">仅记录"陪诊师已提交取药记录"，不代表患者已收到或已服药；药品费用直接付给医院。</text></view>
+    <view class="info-row"><text class="info-label">提交状态</text><text class="info-value">{{pickupText}}</text></view>
+    <view wx:if="{{pickups.length}}" class="muted small">提交时间：{{pickups[0].pickupAt}}</view>
+    <button wx:if="{{canPickup}}" class="btn secondary action-gap" bindtap="pickup" loading="{{busy}}" disabled="{{busy}}">上传取药凭证照片</button>
+    <view class="hint"><ui-icon name="info" size="{{17}}"/><text class="hint-copy">只记录服务节点，不替用户作医疗判断。</text></view>
+    <view wx:if="{{order.canRecord}}" class="action-footer"><view class="actions">
+      <button wx:if="{{!order.arrived}}" class="btn blue-button" data-title="到达医院" bindtap="record" disabled="{{busy}}">记录到达医院（需定位）<ui-icon name="arrow-right" tone="blue" size="{{20}}"/></button>
+      <button wx:elif="{{!order.started}}" class="btn blue-button" data-title="开始陪诊" bindtap="record" disabled="{{busy}}">开始陪诊<ui-icon name="arrow-right" tone="blue" size="{{20}}"/></button>
+      <view wx:else class="actions"><button class="btn secondary" data-title="添加服务节点" bindtap="record" disabled="{{busy}}">添加节点</button><button class="btn blue-button" data-title="完成交接" bindtap="record" disabled="{{busy}}">提交完成记录<ui-icon name="arrow-right" tone="blue" size="{{20}}"/></button></view>
+    </view></view>
+  </block>
+</view>

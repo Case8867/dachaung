@@ -1,0 +1,21 @@
+<view class="page theme-records footer-space">
+  <view wx:if="{{loading}}" class="empty">正在加载待确认资料…</view>
+  <view wx:elif="{{error}}" class="error-text">{{error}}<button class="btn secondary" bindtap="refresh">重新加载</button></view>
+  <view wx:elif="{{!records.length}}" class="empty"><image class="state-illustration" src="/assets/ui/folder-heart-apricot.png"/><view class="state-title">没有待确认的资料</view><view>上传的病历在确认归档前会出现在这里。</view><button class="btn secondary" bindtap="addMore">去上传病历</button></view>
+  <block wx:else>
+    <view wx:for="{{records}}" wx:key="id" class="card pending-card">
+      <view class="row"><text class="tag warn">{{item.statusLabel}}</text><text class="muted small">{{item.imageCount}} 张照片</text></view>
+      <view class="record-title" bindtap="editTitle" data-id="{{item.id}}">{{item.title}}<ui-icon name="file-text" size="{{16}}"/></view>
+      <view class="muted">{{item.patientName}}<text wx:if="{{item.hospital}}"> · {{item.hospital}}</text></view>
+      <view class="row pending-row" bindtap="pickDate" data-id="{{item.id}}"><text class="info-label">就诊日期</text><text class="link {{item.needDate?'warn-text':''}}">{{item.recordDate}}{{item.needDate?'（待补充）':''}}</text></view>
+      <view class="row pending-row" bindtap="pickType" data-id="{{item.id}}"><text class="info-label">资料类型</text><text class="link">修改<ui-icon name="chevron-right" size="{{16}}"/></text></view>
+      <view class="thumb-row"><image wx:for="{{item.images}}" wx:key="id" class="thumb" src="{{item.url}}" mode="aspectFill"/></view>
+      <view class="pending-actions">
+        <button class="small-button" bindtap="merge" data-id="{{item.id}}" disabled="{{busy}}">合并到其他资料</button>
+        <button class="small-button" bindtap="split" data-id="{{item.id}}" disabled="{{busy}}">拆分</button>
+        <button class="small-button blue" bindtap="confirm" data-id="{{item.id}}" disabled="{{busy}}">确认归档</button>
+      </view>
+    </view>
+    <view class="hint"><ui-icon name="info" size="{{17}}"/><text class="hint-copy">待确认资料不会被当作已核实事实用于健康分析；原始照片保留，不覆盖。</text></view>
+  </block>
+</view>

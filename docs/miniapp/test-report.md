@@ -1,22 +1,53 @@
-# 改动验证记录 · 2026-11-17
+# 改动验证记录 · 2026-12-08（M0–M6，2026-12-09 更新）
 
-## Python 后端迁移
+## 运行方式
 
-Python FastAPI 实现位于同级目录 `../../../backend`。原 Node 后端保留，迁移门禁及外部环境检查完成前仍不切换小程序 API 模式、不删除旧代码或数据。
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
 
-## 验证结果
+cd ..
+node --test --test-isolation=none tests/*.test.js
+python tools/check-project.py
+./tools/check-wxml.ps1
+```
 
-- Python：`.venv/Scripts/python.exe -m pytest tests -q`，75 项通过、1 项跳过、0 项失败。跳过的是需 `TEST_MYSQL_URL` 的 MySQL 迁移/并发集成测试。
-- Python HTTP：`npm run smoke` 和 `.venv/Scripts/python.exe tools/http-smoke.py` 均通过健康信封、请求头、未登录拒绝、非法 JSON 和请求大小检查。
-- Node 对照：`npm test`，15 项通过、0 项失败；Node 实验性 SQLite 提示不影响退出码。
-- 小程序：27 项 Node 测试通过，32 个 JavaScript/JSON 文件检查通过，19 个 WXML 结构检查通过。
-- Python Alembic：SQLite 测试将迁移应用至 head，并检查订单、提醒、聊天和病历相关 schema。
-- 本机仅安装 Python 3.14.4；项目目标为 Python 3.12，且 Docker CLI 未安装，因此未验证 Python 3.12 容器构建。
+## 本次结果
+
+| 套件 | 结果 |
+|---|---|
+| 后端 pytest | **116 项通过**，0 失败 |
+| 小程序 Node 测试 | **92 项通过**，14 个 suite |
+| `tools/check-project.py` | JS/JSON **54 个文件通过** |
+| `tools/check-wxml.ps1` | WXML 结构 **24 个文件通过** |
+
+> 管理端（`admin-web/`）另有 19 项 vitest、`vue-tsc` 与 `vite build`，见 [docs/admin/test-report.md](../admin/test-report.md)。
+>
+> 2026-12-10 修复：`test_medication_api.py` 用 `utcnow().replace(hour=…)` 构造"今天"，在北京时间 00:00–08:00 会算成前一天导致偶发失败；已改为按 `today_local()` 构造本地时间。业务代码本来就是按本地日期计算，无需改动。
+
+## 新增/更新的后端用例
+
+- `test_core_units.py`：金额整数分、状态机、未确认资料状态、时间解析、迁移运行器。
+- `test_records_api.py`：上传必须带 `visitDate`、不得晚于今天。
+- `test_directory_api.py`：院区/科室/渠道、推荐医院。
+- `test_patients_api.py` / `test_bindings_api.py`：档案、授权即时生效、绑定默认授权与撤回。
+- `test_orders_api.py`：建单→接单→支付→到院→完成→确认→评价；取消退款；2 小时关闭。
+- `test_payments_api.py`：支付幂等、回调去重、代付权限与过期、迟到回调退款。
+- `test_matching_api.py`：指定邀请接受/拒绝/超时与功能开关。
+- `test_fulfillment_api.py`：GPS 打卡与人工补录、取药凭证、升级差价与结算、阶段取消、投诉、迟到与重匹配。
+- `test_jobs.py`：六个业务任务 + 用药任务/提醒/日报，幂等与自动完成结算金额。
+- `test_health_records_api.py`：批次分组归档、缺少就诊日期拒绝确认、拆分/合并、家属只读/越权写拒绝、陪诊师订单授权上传。
+- `test_medication_api.py`：计划版本冲突与权限、任务生成幂等、三档提醒、仅本人确认服药、日报 20:00 与重要动态、风险确认。
+- `test_admin_api.py`：员工岗位门禁、订单列表不返回健康字段、投诉处理与审计、人工退款上限与部分退款、结算状态、审计查询。
+
+## 新增/更新的小程序用例
+
+- `api` / `store` / `coordination*` / `redesign`：九态与套餐化下单。
+- `patients-ui` / `fulfillment-ui` / `records-batch-ui` / `medication-ui`：就诊人与授权、打卡/升级/投诉/取药、批次上传与待确认归档、用药任务与日报的接口映射与 demo 拒写。
 
 ## 未验证边界
 
-- 未运行 MySQL 集成用例：本机 Docker CLI 不存在，现有 MySQL 服务没有可用的测试库凭证；测试要求显式、隔离的 `test_ancheng_backend_*` schema。
-- 未运行 Docker Compose 配置解析、镜像构建、MySQL 8.4 启动或卷重启持久化验证。
-- 未使用微信开发者工具编译 WXML/WXSS，未做模拟器或安卓/iPhone 真机联调。
-- 未配置真实微信、地图、AI 凭证、医疗目录、HTTPS 域名或反向代理；小程序仍处于 demo 模式。
-- 未部署或发布，也未做真实预约、病历上传或支付结算。
+- 微信支付、OCR、大模型、订阅消息未接入真实供应商；`WechatPayChannel` 仅有骨架。
+- 未在 MySQL 上执行迁移；目录三表重建在 MySQL 上尚未实测。
+- 未使用微信开发者工具编译 WXML/WXSS，未做模拟器或真机联调。
+- 管理端 Web 界面不在本仓库，仅有 `/admin/v1` 接口与审计数据。

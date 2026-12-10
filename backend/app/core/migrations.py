@@ -1,0 +1,123 @@
+"""无外部依赖的轻量数据库迁移运行器。
+
+为什么不用 Alembic：当前开发/部署环境无法安装新依赖，而
+`Base.metadata.create_all` 只会新建缺失的表、不会给已有表补列。
+这里用最小约定提供同样的能力：
+
+- 一个迁移 = 一个唯一 id + 一个接收 SQLAlchemy ``Connection`` 的函数；
+- 迁移必须**幂等**：先用 ``has_table`` / ``has_column`` 判断，再动手；
+- 已执行的 id 记录在 ``schema_migrations``，重复启动不会重跑；
+- 每次迁移单独提交（MySQL DDL 隐式提交，不做跨迁移事务假设）。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from sqlalchemy import inspect, text
+from sqlalchemy.engine import Connection, Engine
+
+REGISTRY_TABLE = "schema_migrations"
+
+
+@dataclass(frozen=True)
+class Migration:
+    id: str
+    description: str
+    apply: Callable[[Connection], None]
+
+
+MIGRATIONS: list[Migration] = []
+_IDS: set[str] = set()
+
+
+def migration(migration_id: str, description: str) -> Callable:
+    """注册一个迁移。id 建议使用 `0001_xxx` 递增前缀保证顺序。"""
+
+    def register(func: Callable[[Connection], None]) -> Callable[[Connection], None]:
+        if migration_id in _IDS:
+            raise RuntimeError(f"迁移 id 重复：{migration_id}")
+        _IDS.add(migration_id)
+        MIGRATIONS.append(Migration(migration_id, description, func))
+        return func
+
+    return register
+
+
+def has_table(conn: Connection, table: str) -> bool:
+    return inspect(conn).has_table(table)
+
+
+def has_column(conn: Connection, table: str, column: str) -> bool:
+    if not has_table(conn, table):
+        return False
+    return any(col["name"] == column for col in inspect(conn).get_columns(table))
+
+
+def add_column(conn: Connection, table: str, column: str, ddl: str) -> bool:
+    """补列；已存在时直接返回 False。``ddl`` 例：``VARCHAR(32) NULL``。"""
+    if has_column(conn, table, column):
+        return False
+    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+    return True
+
+
+def has_index(conn: Connection, table: str, index_name: str) -> bool:
+    if not has_table(conn, table):
+        return False
+    return any(item["name"] == index_name for item in inspect(conn).get_indexes(table))
+
+
+def ensure_registry(conn: Connection) -> None:
+    conn.execute(
+        text(
+            f"CREATE TABLE IF NOT EXISTS {REGISTRY_TABLE} ("
+            "id VARCHAR(64) PRIMARY KEY, "
+            "description VARCHAR(200) NOT NULL DEFAULT '', "
+            "applied_at VARCHAR(32) NOT NULL"
+            ")"
+        )
+    )
+
+
+def applied_ids(conn: Connection) -> set[str]:
+    ensure_registry(conn)
+    rows = conn.execute(text(f"SELECT id FROM {REGISTRY_TABLE}")).fetchall()
+    return {row[0] for row in rows}
+
+
+def apply_pending(
+    engine: Engine, migrations: Sequence[Migration] | None = None
+) -> list[str]:
+    """按注册顺序应用未执行的迁移，返回本次真正执行的 id 列表。"""
+    pending = list(migrations if migrations is not None else MIGRATIONS)
+    applied: list[str] = []
+    with engine.begin() as conn:
+        done = applied_ids(conn)
+    for item in pending:
+        if item.id in done:
+            continue
+        with engine.begin() as conn:
+            item.apply(conn)
+            conn.execute(
+                text(
+                    f"INSERT INTO {REGISTRY_TABLE} (id, description, applied_at)"
+                    " VALUES (:id, :description, :applied_at)"
+                ),
+                {
+                    "id": item.id,
+                    "description": item.description,
+                    "applied_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                },
+            )
+        applied.append(item.id)
+    return applied
+
+
+def pending_ids(engine: Engine, migrations: Iterable[Migration] | None = None) -> list[str]:
+    with engine.begin() as conn:
+        done = applied_ids(conn)
+    source = migrations if migrations is not None else MIGRATIONS
+    return [item.id for item in source if item.id not in done]

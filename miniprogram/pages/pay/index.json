@@ -1,0 +1,7 @@
+{
+  "usingComponents": {
+    "ui-icon": "/components/ui-icon/index",
+    "choice-field": "/components/choice-field/index"
+  },
+  "navigationBarTitleText": "支付陪诊服务费"
+}
