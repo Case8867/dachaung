@@ -570,6 +570,57 @@ def manual_refund(db: Session, viewer: User, order_id: str, payload: dict) -> di
     }
 
 
+def _settlement_order(db: Session, row: ProviderSettlement) -> Order | None:
+    return db.get(Order, row.order_id)
+
+
+def _is_disputed(order: Order | None) -> bool:
+    if order is None:
+        return False
+    return order.status == states.ORDER_AFTERSALE or (
+        order.settlement_status or ""
+    ).startswith("PAUSED")
+
+
+def record_payout(db: Session, viewer: User, settlement_id: str, payload: dict) -> dict:
+    """登记实际出款（线下/网银/转账凭证）。只有登记后账本才能标记 SETTLED。"""
+    row = db.get(ProviderSettlement, settlement_id)
+    if row is None:
+        raise ApiError(404, "结算记录不存在")
+    if row.payout_status == "PAID":
+        raise ApiError(409, "该结算已登记出款，不能重复登记")
+    if row.status == "CANCELLED":
+        raise ApiError(409, "已取消的结算不能登记出款")
+    order = _settlement_order(db, row)
+    if _is_disputed(order):
+        raise ApiError(409, "争议订单不能登记出款")
+    ref = str(payload.get("payoutRef") or "").strip()
+    if len(ref) < 4:
+        raise ApiError(422, "请填写出款凭证号（至少 4 位）")
+    channel = str(payload.get("payoutChannel") or "offline").strip()[:32]
+    row.payout_status = "PAID"
+    row.payout_ref = ref[:64]
+    row.payout_channel = channel
+    row.paid_out_at = utcnow()
+    write_audit(
+        db,
+        viewer,
+        "settlement.payout",
+        "settlement",
+        row.id,
+        purpose=str(payload.get("note") or "登记陪诊师出款"),
+        detail={"payoutRef": row.payout_ref, "payoutChannel": channel, "netCents": row.net_cents},
+    )
+    db.commit()
+    return {
+        "id": row.id,
+        "orderId": row.order_id,
+        "payoutStatus": row.payout_status,
+        "payoutRef": row.payout_ref,
+        "paidOutAt": row.paid_out_at.isoformat() + "Z",
+    }
+
+
 def update_settlement(db: Session, viewer: User, settlement_id: str, payload: dict) -> dict:
     row = db.get(ProviderSettlement, settlement_id)
     if row is None:
@@ -577,6 +628,14 @@ def update_settlement(db: Session, viewer: User, settlement_id: str, payload: di
     status = str(payload.get("status") or "").upper()
     if status not in SETTLEMENT_STATUSES:
         raise ApiError(422, "结算状态无效")
+    order = _settlement_order(db, row)
+    if status == "SETTLED":
+        if row.payout_status != "PAID":
+            raise ApiError(409, "尚未登记实际出款，不能标记已结算")
+        if _is_disputed(order):
+            raise ApiError(409, "争议订单不能结算")
+    if status == "CANCELLED" and row.payout_status == "PAID":
+        raise ApiError(409, "已登记出款的结算不能取消")
     row.status = status
     write_audit(
         db,
@@ -591,6 +650,7 @@ def update_settlement(db: Session, viewer: User, settlement_id: str, payload: di
         "id": row.id,
         "orderId": row.order_id,
         "status": row.status,
+        "payoutStatus": row.payout_status,
         "netCents": row.net_cents,
     }
 
@@ -613,6 +673,10 @@ def list_settlements(db: Session, status: str = "", limit: int = 50) -> list[dic
             "commissionCents": row.commission_cents,
             "netCents": row.net_cents,
             "status": row.status,
+            "payoutStatus": row.payout_status,
+            "payoutRef": row.payout_ref,
+            "payoutChannel": row.payout_channel,
+            "paidOutAt": row.paid_out_at.isoformat() + "Z" if row.paid_out_at else None,
             "initiatedAt": row.initiated_at.isoformat() + "Z",
         }
         for row in rows

@@ -66,23 +66,33 @@ npm run dev      # http://127.0.0.1:5173 ，/api 代理到 127.0.0.1:8000
 8 个菜单：工作台、订单管理、陪诊师管理、医院目录、套餐与价格、售后管理、财务管理、系统管理。
 前端菜单按岗位过滤，**接口仍由后端 `require_staff` 校验**；改价只能新增版本，退款只走原渠道并校验余额，争议订单不自动结算，人工更换陪诊师需用户在小程序确认。详见 [admin-web/README.md](admin-web/README.md)。
 
-## M7 上线准备（仅审查阶段）
+## M7 上线准备
 
-当前处于 **M7 阶段一：上线前审查**，未接入真实支付。审查结论与待办：
+当前完成 **M7.1 审查**与 **M7.2 数据库兼容性/迁移安全**；真实支付仍未接入（等待资金模式确认）。
 
 - [上线风险报告](docs/m7/2026-12-09-launch-risk-report.md)
 - [微信支付资金模式选择说明](docs/m7/wechat-pay-fund-flow-decision.md)（**待经营主体与陪诊师签约形式确认**）
-- [MySQL 迁移风险报告](docs/m7/mysql-migration-risk.md)
-- [生产条件差距表](docs/m7/production-gap-matrix.md)
-- [分阶段实施计划](docs/m7/phased-plan.md)
+- [MySQL 迁移验证报告](docs/m7/mysql-migration-verification.md) / [数据库修复记录](docs/m7/database-fix-record.md)
+- [备份恢复演练报告](docs/m7/backup-restore-drill.md)
+- [生产条件差距表](docs/m7/production-gap-matrix.md) / [分阶段实施计划](docs/m7/phased-plan.md)
+
+### 数据库迁移（生产发布流程）
 
 ```powershell
-# 两个可复现的审查工具
+cd backend
+.\.venv\Scripts\python.exe scripts\db_migrate.py status
+.\.venv\Scripts\python.exe scripts\db_migrate.py upgrade --backup --backup-dir D:\backups
+# 生产启动不再自动迁移（RUN_MIGRATIONS_ON_STARTUP 在 production 下无效）
+```
+
+```powershell
+# 可复现的检查
 backend\.venv\Scripts\python.exe tools\mysql-compat-check.py
+backend\.venv\Scripts\python.exe tools\check-data-integrity.py --url sqlite:///…
 python tools\check-repo-hygiene.py
 ```
 
-已知阻塞：`WechatPayChannel` 三个方法均为 503；`v0004` 的 `CAST(... AS INTEGER)` 在 MySQL 上必失败；本机 MySQL 因缺 VC++ 2013 运行库无法启动，MySQL 尚未实测。
+已知阻塞：`WechatPayChannel` 三个方法均为 503；MySQL 8.4 尚未实测（本机缺 VC++ 运行库、Docker 不可用、外网下载被 TLS 拦截），SQLite 上的空库/存量/幂等/备份恢复已实测。
 
 ## 验证
 

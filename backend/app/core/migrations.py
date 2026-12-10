@@ -20,6 +20,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine
 
 REGISTRY_TABLE = "schema_migrations"
+FAILURES_TABLE = "migration_failures"
 
 
 @dataclass(frozen=True)
@@ -99,19 +100,23 @@ def apply_pending(
     for item in pending:
         if item.id in done:
             continue
-        with engine.begin() as conn:
-            item.apply(conn)
-            conn.execute(
-                text(
-                    f"INSERT INTO {REGISTRY_TABLE} (id, description, applied_at)"
-                    " VALUES (:id, :description, :applied_at)"
-                ),
-                {
-                    "id": item.id,
-                    "description": item.description,
-                    "applied_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                },
-            )
+        try:
+            with engine.begin() as conn:
+                item.apply(conn)
+                conn.execute(
+                    text(
+                        f"INSERT INTO {REGISTRY_TABLE} (id, description, applied_at)"
+                        " VALUES (:id, :description, :applied_at)"
+                    ),
+                    {
+                        "id": item.id,
+                        "description": item.description,
+                        "applied_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    },
+                )
+        except Exception as exc:  # 记录准确的失败信息后继续抛出
+            record_failure(engine, item.id, f"{type(exc).__name__}: {exc}")
+            raise
         applied.append(item.id)
     return applied
 
@@ -121,3 +126,56 @@ def pending_ids(engine: Engine, migrations: Iterable[Migration] | None = None) -
         done = applied_ids(conn)
     source = migrations if migrations is not None else MIGRATIONS
     return [item.id for item in source if item.id not in done]
+
+
+def ensure_failures(conn: Connection) -> None:
+    conn.execute(
+        text(
+            f"CREATE TABLE IF NOT EXISTS {FAILURES_TABLE} ("
+            "id VARCHAR(64) PRIMARY KEY, "
+            "migration_id VARCHAR(64) NOT NULL, "
+            "error VARCHAR(2000) NOT NULL, "
+            "attempted_at VARCHAR(32) NOT NULL"
+            ")"
+        )
+    )
+
+
+def record_failure(engine: Engine, migration_id: str, error: str) -> None:
+    """迁移失败时单独写一条失败记录（不影响后续排查，也不会被回滚）。"""
+    with engine.begin() as conn:
+        ensure_failures(conn)
+        conn.execute(
+            text(
+                f"INSERT INTO {FAILURES_TABLE} (id, migration_id, error, attempted_at)"
+                " VALUES (:id, :migration_id, :error, :attempted_at)"
+            ),
+            {
+                "id": f"fail-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}",
+                "migration_id": migration_id,
+                "error": error[:1900],
+                "attempted_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            },
+        )
+
+
+def migration_status(engine: Engine) -> dict[str, object]:
+    """给 CLI / 运维用：已应用、待执行、最近失败。"""
+    with engine.begin() as conn:
+        done = applied_ids(conn)
+        ensure_failures(conn)
+        failures = conn.execute(
+            text(
+                f"SELECT migration_id, error, attempted_at FROM {FAILURES_TABLE}"
+                " ORDER BY attempted_at DESC LIMIT 10"
+            )
+        ).fetchall()
+    ordered = [item.id for item in MIGRATIONS]
+    return {
+        "applied": [item for item in ordered if item in done],
+        "pending": [item for item in ordered if item not in done],
+        "unknown": sorted(done - set(ordered)),
+        "failures": [
+            {"migrationId": row[0], "error": row[1], "attemptedAt": row[2]} for row in failures
+        ],
+    }

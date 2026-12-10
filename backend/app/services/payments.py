@@ -20,6 +20,7 @@ from app.core.responses import ApiError
 from app.core.security import new_id, utcnow
 from app.models import Order, OrderEvent, Refund, User
 from app.models import payment as pay
+from app.models.payment import REFUND_FAILED, REFUND_REQUESTED
 from app.services import payment_channel
 
 
@@ -251,25 +252,36 @@ def _mark_paid(db: Session, payment: pay.PaymentOrder, order: Order) -> None:
         pending_request.paid_at = payment.paid_at
 
 
-def _refund_late_payment(db: Session, payment: pay.PaymentOrder, order: Order, reason: str) -> None:
-    channel = _channel()
-    result = channel.refund(payment, payment.amount_cents)
-    db.add(
-        Refund(
-            id=new_id("refund"),
-            order_id=order.id,
-            payment_id=payment.id,
-            amount_cents=payment.amount_cents,
-            reason=reason,
-            status=pay.PAYMENT_REFUND_PENDING,
-            channel_refund_no=result.get("refundNo", ""),
+def _refunded_total(db: Session, payment_id: str) -> int:
+    """已退 + 处理中的金额，用于可退余额校验（防止并发/重复退款）。"""
+    from sqlalchemy import func
+
+    return int(
+        db.scalar(
+            select(func.coalesce(func.sum(Refund.amount_cents), 0)).where(
+                Refund.payment_id == payment_id,
+                Refund.status.in_(
+                    (REFUND_REQUESTED, pay.PAYMENT_REFUND_PENDING, pay.PAYMENT_REFUNDED)
+                ),
+            )
         )
+        or 0
     )
-    payment.status = pay.PAYMENT_REFUND_PENDING
 
 
-def refund_order(db: Session, order: Order, amount_cents: int, reason: str) -> Refund | None:
-    """按原支付渠道退款；金额不得超过已收金额。"""
+def _refund_late_payment(db: Session, payment: pay.PaymentOrder, order: Order, reason: str) -> None:
+    refund_order(db, order, payment.amount_cents, reason)
+
+
+def refund_order(
+    db: Session, order: Order, amount_cents: int, reason: str, operator_id: str = ""
+) -> Refund | None:
+    """按原支付渠道退款。
+
+    状态机：REQUESTED →（渠道确认）REFUNDED / REFUND_PENDING；失败 → REFUND_FAILED。
+    **提交申请 ≠ 退款成功**：只有渠道返回成功（mock 视为同步确认）才写 REFUNDED。
+    """
+    db.flush()  # 迟到支付等场景下 payment 状态刚改过，先落库再查
     payment = db.scalar(
         select(pay.PaymentOrder).where(
             pay.PaymentOrder.order_id == order.id,
@@ -278,20 +290,44 @@ def refund_order(db: Session, order: Order, amount_cents: int, reason: str) -> R
     )
     if payment is None or amount_cents <= 0:
         return None
-    if amount_cents > payment.amount_cents:
-        raise ApiError(422, "退款金额超过已收金额")
-    channel = _channel()
-    result = channel.refund(payment, amount_cents)
+    remaining = payment.amount_cents - _refunded_total(db, payment.id)
+    if amount_cents > remaining:
+        raise ApiError(422, "退款金额超过可退余额")
+
     refund = Refund(
         id=new_id("refund"),
         order_id=order.id,
         payment_id=payment.id,
         amount_cents=amount_cents,
         reason=reason,
-        status=pay.PAYMENT_REFUNDED,
-        channel_refund_no=result.get("refundNo", ""),
+        status=REFUND_REQUESTED,
+        operator_id=operator_id,
     )
     db.add(refund)
+    db.flush()
+
+    channel = _channel()
+    try:
+        result = channel.refund(payment, amount_cents)
+    except ApiError:
+        raise
+    except Exception as exc:  # 渠道异常：记录失败，不改变支付状态
+        refund.status = REFUND_FAILED
+        refund.failure_reason = f"{type(exc).__name__}: {exc}"[:200]
+        db.commit()
+        raise ApiError(502, "退款申请失败，请稍后重试") from exc
+
+    status = str(result.get("status") or "SUCCESS").upper()
+    refund.channel_refund_no = result.get("refundNo", "")
+    refund.channel_refund_id = result.get("refundId", "")
+    if status != "SUCCESS":
+        refund.status = pay.PAYMENT_REFUND_PENDING
+        payment.status = pay.PAYMENT_REFUND_PENDING
+        order.payment_status = payment.status
+        return refund
+
+    refund.status = pay.PAYMENT_REFUNDED
+    refund.confirmed_at = utcnow()
     payment.status = (
         pay.PAYMENT_REFUNDED
         if amount_cents >= payment.amount_cents

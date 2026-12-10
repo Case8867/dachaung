@@ -47,6 +47,11 @@ def index_bytes(column) -> int:
     return length * BYTES_PER_CHAR
 
 
+def strip_docstrings(source: str) -> str:
+    """去掉模块/函数文档字符串，避免把说明文字里的 SQL 当成真实语句。"""
+    return re.sub(r'(""".*?"""|\'\'\'.*?\'\'\')', "", source, flags=re.S)
+
+
 def main() -> int:
     errors: list[str] = []
     warnings: list[str] = []
@@ -81,7 +86,7 @@ def main() -> int:
 
     migrations = sorted((ROOT / "backend" / "app" / "migrations").glob("v*.py"))
     for path in migrations:
-        text = path.read_text(encoding="utf-8")
+        text = strip_docstrings(path.read_text(encoding="utf-8"))
         for pattern, message in MIGRATION_PATTERNS:
             for match in pattern.finditer(text):
                 line = text.count("\n", 0, match.start()) + 1

@@ -38,6 +38,8 @@ def settle_on_completion(db: Session, order: Order) -> ProviderSettlement | None
         net_cents=gross - commission,
         commission_rule_id=rule.id,
         status="INITIATED",
+        # 内部应付账本：真实出款必须由财务另行登记，不在这里假定已到账
+        payout_status="UNPAID",
         initiated_at=utcnow(),
     )
     db.add(settlement)

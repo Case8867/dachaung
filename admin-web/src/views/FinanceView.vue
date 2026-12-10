@@ -74,26 +74,97 @@
           <el-table-column label="应结金额" width="110" align="right">
             <template #default="{ row }"><span class="money">{{ money(row.netCents) }}</span></template>
           </el-table-column>
-          <el-table-column prop="status" label="状态" width="120" />
-          <el-table-column label="操作" width="180" fixed="right">
+          <el-table-column prop="status" label="账本状态" width="110" />
+          <el-table-column label="出款" width="120">
             <template #default="{ row }">
-              <el-button link type="success" @click="changeStatus(row.id, 'SETTLED')">确认结算</el-button>
-              <el-button link type="danger" @click="changeStatus(row.id, 'CANCELLED')">取消</el-button>
+              <el-tag :type="row.payoutStatus === 'PAID' ? 'success' : 'warning'" size="small">
+                {{ row.payoutStatus === 'PAID' ? '已出款' : '未出款' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="payoutRef" label="出款凭证" width="170" />
+          <el-table-column label="操作" width="220" fixed="right">
+            <template #default="{ row }">
+              <el-button
+                v-if="row.payoutStatus !== 'PAID'"
+                link
+                type="primary"
+                @click="openPayout(row)"
+              >
+                登记出款
+              </el-button>
+              <el-tooltip
+                :disabled="row.payoutStatus === 'PAID'"
+                content="必须先登记实际出款凭证，才能标记已结算"
+              >
+                <span>
+                  <el-button
+                    link
+                    type="success"
+                    :disabled="!canMarkSettled(row)"
+                    @click="changeStatus(row.id, 'SETTLED')"
+                  >
+                    确认结算
+                  </el-button>
+                </span>
+              </el-tooltip>
+              <el-button
+                link
+                type="danger"
+                :disabled="row.payoutStatus === 'PAID'"
+                @click="changeStatus(row.id, 'CANCELLED')"
+              >
+                取消
+              </el-button>
             </template>
           </el-table-column>
         </el-table>
       </el-tab-pane>
     </el-tabs>
+
+    <el-dialog v-model="payoutVisible" title="登记实际出款" width="440px">
+      <el-form label-width="96px">
+        <el-form-item label="订单号">
+          <el-input :model-value="payoutForm.orderId" disabled />
+        </el-form-item>
+        <el-form-item label="应结金额">
+          <el-input :model-value="money(payoutForm.netCents)" disabled />
+        </el-form-item>
+        <el-form-item label="出款凭证号">
+          <el-input v-model="payoutForm.payoutRef" placeholder="银行流水号 / 转账单号，至少 4 位" />
+        </el-form-item>
+        <el-form-item label="出款渠道">
+          <el-select v-model="payoutForm.payoutChannel" style="width: 100%">
+            <el-option label="线下转账" value="offline" />
+            <el-option label="网银" value="bank" />
+            <el-option label="其他" value="other" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="payoutForm.note" type="textarea" :rows="2" placeholder="写入审计日志" />
+        </el-form-item>
+        <el-alert
+          type="info"
+          :closable="false"
+          title="登记的是线下/网银实际打款凭证，不等于微信自动到账；争议订单会被后端拒绝。"
+        />
+      </el-form>
+      <template #footer>
+        <el-button @click="payoutVisible = false">取消</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitPayout">确认登记</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 
 import { adminApi, type Payment, type Refund, type Settlement } from '@/api/admin'
 import { formatTime, money } from '@/utils/format'
+import { canMarkSettled } from '@/utils/settlement'
 
 const router = useRouter()
 const tab = ref('payments')
@@ -103,6 +174,16 @@ const settlements = ref<Settlement[]>([])
 const orderId = ref('')
 const settlementStatus = ref('')
 const loading = ref(false)
+const submitting = ref(false)
+const payoutVisible = ref(false)
+const payoutForm = reactive({
+  id: '',
+  orderId: '',
+  netCents: 0,
+  payoutRef: '',
+  payoutChannel: 'offline',
+  note: '',
+})
 
 async function load() {
   loading.value = true
@@ -138,6 +219,38 @@ async function changeStatus(id: string, status: 'SETTLED' | 'CANCELLED') {
 
 function openOrder(id: string) {
   router.push(`/orders/${id}`)
+}
+
+function openPayout(row: Settlement) {
+  payoutForm.id = row.id
+  payoutForm.orderId = row.orderId
+  payoutForm.netCents = row.netCents
+  payoutForm.payoutRef = ''
+  payoutForm.payoutChannel = 'offline'
+  payoutForm.note = ''
+  payoutVisible.value = true
+}
+
+async function submitPayout() {
+  if (payoutForm.payoutRef.trim().length < 4) {
+    ElMessage.warning('请填写至少 4 位的出款凭证号')
+    return
+  }
+  submitting.value = true
+  try {
+    await adminApi.settlementPayout(payoutForm.id, {
+      payoutRef: payoutForm.payoutRef.trim(),
+      payoutChannel: payoutForm.payoutChannel,
+      note: payoutForm.note,
+    })
+    ElMessage.success('出款已登记')
+    payoutVisible.value = false
+    await load()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '登记失败')
+  } finally {
+    submitting.value = false
+  }
 }
 
 onMounted(load)

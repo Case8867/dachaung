@@ -36,7 +36,13 @@ class MockChannel:
         return bool(payload.get("verified", True))
 
     def refund(self, payment, amount_cents: int) -> dict:
-        return {"ok": True, "refundNo": "mockrefund_" + secrets.token_hex(6)}
+        # mock 通道同步确认；真实通道应返回"处理中"，并以退款通知/查询结果为准
+        return {
+            "ok": True,
+            "status": "SUCCESS",
+            "refundNo": "mockrefund_" + secrets.token_hex(6),
+            "refundId": "mockrefundid_" + secrets.token_hex(6),
+        }
 
 
 class WechatPayChannel:

@@ -23,6 +23,10 @@ PAYMENT_REFUND_PENDING = "REFUND_PENDING"
 PAYMENT_REFUNDED = "REFUNDED"
 PAYMENT_PARTIALLY_REFUNDED = "PARTIALLY_REFUNDED"
 
+# 退款单自身状态：提交申请 ≠ 退款成功
+REFUND_REQUESTED = "REQUESTED"
+REFUND_FAILED = "REFUND_FAILED"
+
 REQUEST_PENDING = "PENDING"
 REQUEST_PAID = "PAID"
 REQUEST_EXPIRED = "EXPIRED"
@@ -95,8 +99,13 @@ class Refund(Base):
     payment_id: Mapped[str] = mapped_column(String(48), ForeignKey("payment_orders.id"), index=True)
     amount_cents: Mapped[int] = mapped_column(Integer)
     reason: Mapped[str] = mapped_column(String(200), default="")
+    # REQUESTED（已提交）→ REFUND_PENDING（渠道处理中）→ REFUNDED / REFUND_FAILED
     status: Mapped[str] = mapped_column(String(24), default=PAYMENT_REFUND_PENDING, index=True)
     channel_refund_no: Mapped[str] = mapped_column(String(64), default="")
+    # 渠道返回的退款单号（微信 refund_id），与本地单号区分
+    channel_refund_id: Mapped[str] = mapped_column(String(64), default="")
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    failure_reason: Mapped[str] = mapped_column(String(200), default="")
     operator_id: Mapped[str] = mapped_column(String(48), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -112,7 +121,13 @@ class ProviderSettlement(Base):
     commission_cents: Mapped[int] = mapped_column(Integer, default=0)
     net_cents: Mapped[int] = mapped_column(Integer, default=0)
     commission_rule_id: Mapped[str] = mapped_column(String(48), default="")
+    # 账本状态：INITIATED（应付）→ SETTLED（已入账）/ CANCELLED；不代表真实到账
     status: Mapped[str] = mapped_column(String(24), default="INITIATED", index=True)
+    # 实际出款：UNPAID → PAID（必须记录凭证号/渠道/时间）
+    payout_status: Mapped[str] = mapped_column(String(16), default="UNPAID", index=True)
+    payout_ref: Mapped[str] = mapped_column(String(64), default="")
+    payout_channel: Mapped[str] = mapped_column(String(32), default="")
+    paid_out_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     initiated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 

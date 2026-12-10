@@ -185,6 +185,10 @@ export interface Settlement {
   commissionCents: number
   netCents: number
   status: string
+  payoutStatus: string
+  payoutRef: string
+  payoutChannel: string
+  paidOutAt: string | null
   initiatedAt: string
 }
 
@@ -305,6 +309,8 @@ export const adminApi = {
     request<Settlement[]>('/admin/settlements', { query }),
   settlementStatus: (id: string, status: string) =>
     request(`/admin/settlements/${encodeURIComponent(id)}/status`, { method: 'POST', body: { status } }),
+  settlementPayout: (id: string, body: Record<string, unknown>) =>
+    request(`/admin/settlements/${encodeURIComponent(id)}/payout`, { method: 'POST', body }),
 
   staff: (keyword = '') => request<StaffMember[]>('/admin/staff', { query: { keyword } }),
   staffRole: (userId: string, body: Record<string, unknown>) =>

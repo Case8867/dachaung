@@ -2,7 +2,21 @@
 
 更新：2026-12-10
 
-## M7 阶段一：上线前审查（已完成，未改支付代码）
+## M7.2：MySQL 兼容性修复与迁移验证（已完成可执行部分）
+
+- 分支 `m7.2-db-compat`，基线提交 `56ec5e4`（tag `m7.1-baseline`）。
+- 修复 `v0004` 的 `CAST(... AS INTEGER)`（改为 Python 整数回填，SQLite/MySQL 一致）。
+- `v0001` 改为**无损兼容**：补列、回填状态、旧科室 JSON 落表，不再删表；补 `v0002` 的 `has_table` 守卫。
+- 新增 `v0009`：退款确认字段 + 结算出款字段（`payout_status/payout_ref/...`）。
+- 迁移机制：`migration_failures` 失败留痕、`scripts/db_migrate.py status|upgrade --backup`、生产启动不自动迁移、MySQL `pool_pre_ping`。
+- 退款状态机：REQUESTED → 渠道确认 → REFUNDED；失败 REFUND_FAILED；超额/并发余额校验。
+- 结算：未登记出款不能 SETTLED，争议订单不能出款/结算，已出款不能取消；管理端增加"登记出款"。
+- 任务：失败 `-1` 必打日志、MySQL `GET_LOCK` 多实例互斥、异常退避重试、`--once`。
+- 备份：`db_backup.py`/`db_restore.py`，迁移前自动备份；SQLite 演练通过。
+- 新增 `tools/check-data-integrity.py`（17 条关联/金额规则）与 MySQL 门禁测试（`MYSQL_TEST_URL` 下运行）。
+- 结论：SQLite 空库、存量升级、重复执行、备份恢复已实测；**MySQL 8.4 未实测**（本机缺运行库、Docker 不可用、外网下载被 TLS 拦截），原因与 CI 方案见 [MySQL 迁移验证报告](../m7/mysql-migration-verification.md)。
+
+## M7.1：上线前审查（已完成，未改支付代码）
 
 - 产出 5 份文档（风险报告、资金模式说明、MySQL 风险、差距表、分阶段计划），入口：[docs/m7/README.md](../m7/README.md)。
 - 新增两个可复现工具：`tools/mysql-compat-check.py`（报 1 个 MySQL 硬错误）、`tools/check-repo-hygiene.py`（414 个跟踪文件通过）。

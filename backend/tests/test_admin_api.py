@@ -171,6 +171,30 @@ def test_settlement_status_update(client: TestClient, actors: dict, monkeypatch)
     )
     assert denied.status_code == 403
 
+    # 没有登记实际出款，不能只靠按钮标记已结算
+    premature = client.post(
+        f"{BASE}/admin/settlements/{settlement_id}/status",
+        json={"status": "SETTLED"},
+        headers=auth(actors["finance"]),
+    )
+    assert premature.status_code == 409
+    assert "出款" in premature.json()["message"]
+
+    bad_ref = client.post(
+        f"{BASE}/admin/settlements/{settlement_id}/payout",
+        json={"payoutRef": "", "payoutChannel": "offline"},
+        headers=auth(actors["finance"]),
+    )
+    assert bad_ref.status_code == 422
+
+    payout = client.post(
+        f"{BASE}/admin/settlements/{settlement_id}/payout",
+        json={"payoutRef": "BANK-20261210-001", "payoutChannel": "offline"},
+        headers=auth(actors["finance"]),
+    )
+    assert payout.status_code == 200, payout.text
+    assert payout.json()["data"]["payoutStatus"] == "PAID"
+
     updated = client.post(
         f"{BASE}/admin/settlements/{settlement_id}/status",
         json={"status": "SETTLED"},
@@ -178,11 +202,21 @@ def test_settlement_status_update(client: TestClient, actors: dict, monkeypatch)
     )
     assert updated.status_code == 200, updated.text
     assert updated.json()["data"]["status"] == "SETTLED"
+    assert updated.json()["data"]["payoutStatus"] == "PAID"
+
+    # 已出款不能取消
+    cancel = client.post(
+        f"{BASE}/admin/settlements/{settlement_id}/status",
+        json={"status": "CANCELLED"},
+        headers=auth(actors["finance"]),
+    )
+    assert cancel.status_code == 409
 
     listed = client.get(
         f"{BASE}/admin/settlements?status=SETTLED", headers=auth(actors["finance"])
     ).json()["data"]
     assert any(item["id"] == settlement_id for item in listed)
+    assert any(item["payoutRef"] == "BANK-20261210-001" for item in listed)
 
 
 def test_admin_requires_login(client: TestClient):

@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     app_env: str = Field(default="development", pattern="^(development|production)$")
     database_url: str = "sqlite:///./app.db"
     auto_create_tables: bool = True
+    # 服务启动时是否自动迁移；生产固定关闭，改由发布流程执行迁移命令
+    run_migrations_on_startup: bool = True
 
     session_signing_secret: str = "dev-session-secret-change-me-000000"
     phone_lookup_secret: str = "dev-phone-secret-change-me-00000000"

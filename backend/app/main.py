@@ -41,9 +41,17 @@ from app.routers import (
 settings = get_settings()
 
 
+def should_migrate_on_startup(settings) -> bool:
+    """生产环境禁止随服务启动改结构；必须显式执行迁移命令。"""
+    return settings.app_env != "production" and bool(settings.run_migrations_on_startup)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    init_db()
+    # 生产环境不在服务启动时自动建表/迁移：由发布流程执行
+    # `python scripts/db_migrate.py upgrade --backup`，避免多实例并发改结构。
+    if should_migrate_on_startup(settings):
+        init_db()
     yield
 
 

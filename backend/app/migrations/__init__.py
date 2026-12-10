@@ -9,6 +9,7 @@ from app.migrations import (  # noqa: F401
     v0006_health_records,
     v0007_staff_and_audit,
     v0008_admin_console,
+    v0009_refund_payout_states,
 )
 
 __all__ = [
@@ -20,4 +21,5 @@ __all__ = [
     "v0006_health_records",
     "v0007_staff_and_audit",
     "v0008_admin_console",
+    "v0009_refund_payout_states",
 ]

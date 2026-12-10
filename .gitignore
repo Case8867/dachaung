@@ -19,6 +19,10 @@ npm-debug.log*
 .tmp/
 dist/
 .smoke/
+.mysql/
+
+# 数据库备份（本地）
+backups/
 
 # 编辑器 / 系统
 .DS_Store

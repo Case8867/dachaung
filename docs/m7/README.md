@@ -6,24 +6,30 @@
 |---|---|
 | [上线风险报告](2026-12-09-launch-risk-report.md) | 支付、资金、迁移、任务、文件与仓库的逐项风险，标注已验证/未验证 |
 | [微信支付资金模式选择说明](wechat-pay-fund-flow-decision.md) | 三本账、真实资金流、四种模式对比、待业务确认的 6 个问题 |
-| [MySQL 迁移风险报告](mysql-migration-risk.md) | 静态检查结果、`CAST AS INTEGER` 与 `DROP` 顺序风险、本机无法运行 MySQL 的原因与验证清单 |
+| [MySQL 迁移风险报告](mysql-migration-risk.md) | M7.1 的静态检查与风险（部分问题已在 M7.2 修复，见下） |
+| [MySQL 迁移验证报告](mysql-migration-verification.md) | M7.2：修复后静态检查通过、SQLite 真实演练、MySQL 未执行的原因与 CI 方案 |
+| [数据库修复记录](database-fix-record.md) | v0001/v0002/v0004/0009、迁移 CLI、退款与结算状态、任务进程的改动与回滚 |
+| [备份恢复演练报告](backup-restore-drill.md) | 真实备份→破坏→恢复过程与结果；MySQL 部分未执行 |
 | [生产条件差距表](production-gap-matrix.md) | 功能可用 vs 生产可用的逐项差距 |
 | [分阶段实施计划](phased-plan.md) | M7.1–M7.5 的依赖、任务、验收与门禁 |
 
 ## 可复现的检查工具
 
 ```powershell
-# MySQL 方言编译全部模型 + 迁移语法扫描（当前报 1 个硬错误）
+# MySQL 方言编译全部模型 + 迁移语法扫描（当前 0 个硬错误）
 backend\.venv\Scripts\python.exe tools\mysql-compat-check.py
 
-# 跟踪文件中的运行产物与密钥扫描（当前 414 个文件通过）
+# 跨表关联与金额口径完整性（硬问题退出码 1）
+backend\.venv\Scripts\python.exe tools\check-data-integrity.py --url sqlite:///…
+
+# 跟踪文件中的运行产物与密钥扫描（当前 414+ 个文件通过）
 python tools\check-repo-hygiene.py
 ```
 
 ## 一句话结论
 
-- 收款：mock 可用，微信适配器全是 503，**不能真实收款**。
-- 结算：只有内部账本，**没有任何出款能力**；"抽成 12% 后自动到账"不成立。
-- 迁移：`v0004` 的 `CAST(... AS INTEGER)` 在 MySQL 上必失败；存量升级还有 `v0001` 外键顺序风险。
-- 运维：无备份、无对账、无任务锁、无监控告警。
-- 仓库：未发现被跟踪的产物或密钥，但改动尚未形成可回滚的提交基线。
+- 收款：mock 可用，微信适配器全是 503，**不能真实收款**（M7.2 未改支付通道）。
+- 结算：内部账本与出款已拆开，**未登记出款凭证不能标记已结算**；仍无自动出款。
+- 迁移：`CAST(... AS INTEGER)` 已修复，v0001 改为无损；SQLite 空库/存量/重复执行/备份恢复已实测，**MySQL 仍未实测**。
+- 运维：迁移 CLI + 启动策略 + 任务锁/失败日志 + 备份脚本已就位；监控告警仍未做。
+

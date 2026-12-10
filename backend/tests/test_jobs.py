@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from app.core import states
 from app.core.database import SessionLocal
 from app.core.security import utcnow
-from app.jobs import tick
+from app.jobs import failed_tasks, tick
 from app.models import Order, ProviderSettlement
 from tests.support import accept, arrived, create_order, finish, make_actors, pay
 
@@ -80,3 +80,19 @@ def test_tick_reports_no_work(client: TestClient):
             "generate_daily_reports",
         }
         assert all(value == 0 for value in result.values())
+
+
+def test_failed_task_is_visible_in_result(client: TestClient, caplog):
+    def boom(db, now):
+        raise RuntimeError("boom")
+
+    def ok(db, now):
+        return 3
+
+    with SessionLocal() as db:
+        result = tick(db, tasks=(("boom", boom), ("ok", ok)))
+
+    assert result == {"boom": -1, "ok": 3}
+    assert failed_tasks(result) == ["boom"]
+    # 失败必须打日志，不能静默
+    assert any("boom" in record.message for record in caplog.records)

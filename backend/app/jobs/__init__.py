@@ -1,12 +1,14 @@
-"""定时任务：进程内循环，每个任务都是可重跑的幂等 SQL（手册 §21.1）。
+"""定时任务：每个任务都是可重跑的幂等 SQL（手册 §21.1）。
 
 部署方式：与 API 进程分开起一个容器/进程
 
-    python -m app.jobs.runner
+    python -m app.jobs.runner            # 常驻循环
+    python -m app.jobs.runner --once     # 只跑一轮（排查/发布前检查）
 
-不引入队列与调度框架：首期单机、任务量小，`tick()` 可被单测直接调用。
+`tick()` 可被单测直接调用；`tasks` 参数用于注入失败任务，验证失败会被记录。
 """
 
+import logging
 from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
@@ -15,6 +17,8 @@ from app.core.database import SessionLocal
 from app.core.security import utcnow
 from app.services import late, matching, medication, payments
 from app.services.orders import auto_confirm_completions
+
+logger = logging.getLogger("jobs")
 
 
 def generate_medication_tasks(db: Session, now: datetime | None = None) -> int:
@@ -36,16 +40,25 @@ TASKS = (
 )
 
 
-def tick(db: Session, now: datetime | None = None) -> dict[str, int]:
+def tick(
+    db: Session,
+    now: datetime | None = None,
+    tasks: tuple | None = None,
+) -> dict[str, int]:
     moment = now or utcnow()
     result: dict[str, int] = {}
-    for name, task in TASKS:
+    for name, task in tasks if tasks is not None else TASKS:
         try:
             result[name] = int(task(db, moment) or 0)
-        except Exception:  # 单个任务失败不影响其他任务
+        except Exception:  # 单个任务失败不影响其他任务，但必须留下日志
             db.rollback()
             result[name] = -1
+            logger.exception("job failed: %s", name)
     return result
+
+
+def failed_tasks(result: dict[str, int]) -> list[str]:
+    return [name for name, value in result.items() if value < 0]
 
 
 def run_once() -> dict[str, int]:

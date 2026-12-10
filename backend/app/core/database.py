@@ -2,6 +2,7 @@ from collections.abc import Generator
 from pathlib import Path
 
 from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -20,6 +21,12 @@ if database_url.startswith("sqlite"):
         suffix = database_url.split("sqlite:///", 1)[-1]
         if not Path(suffix).is_absolute():
             database_url = f"sqlite:///{BASE_DIR / suffix}"
+elif database_url.startswith("mysql"):
+    # 生产 MySQL：连接被服务端断开后自动重连，避免首个请求报 Lost connection
+    engine_kwargs["pool_pre_ping"] = True
+    engine_kwargs["pool_recycle"] = 1800
+    if "charset=" not in database_url:
+        database_url += ("&" if "?" in database_url else "?") + "charset=utf8mb4"
 
 engine = create_engine(database_url, connect_args=connect_args, echo=False, **engine_kwargs)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
@@ -37,14 +44,27 @@ def get_db() -> Generator:
         db.close()
 
 
+def make_engine(url: str) -> Engine:
+    """按 URL 造引擎，供迁移 CLI 与 MySQL 测试使用（不污染全局 engine）。"""
+    kwargs: dict = {}
+    if url.startswith("sqlite"):
+        kwargs["connect_args"] = {"check_same_thread": False}
+        if ":memory:" in url:
+            kwargs["poolclass"] = StaticPool
+    if url.startswith("mysql"):
+        kwargs["pool_pre_ping"] = True
+        if "charset=" not in url:
+            url += ("&" if "?" in url else "?") + "charset=utf8mb4"
+    return create_engine(url, echo=False, **kwargs)
+
+
 def init_db() -> None:
-    """建表 + 应用待执行的迁移。
+    """开发/测试用：建表 + 应用待执行迁移（生产请用 `scripts/db_migrate.py upgrade`）。
 
     顺序：create_all → 迁移 → create_all。
-    - 新库：第一次 create_all 就建出完整结构，迁移检测到结构已存在而跳过；
-    - 老库：第一次 create_all 只补缺失的表，迁移负责补列/重建表；
-    - 第二次 create_all 把迁移刚重建的表补回来（代价只是一次元数据比对）。
-    ``AUTO_CREATE_TABLES=false``（生产）时只跑迁移，由发布流程显式执行。
+    - 新库：第一次 create_all 建出完整结构，迁移检测到结构已存在而跳过；
+    - 老库：第一次 create_all 只补缺失的表，迁移负责补列与数据兼容；
+    - 第二次 create_all 把迁移期间新建的表补回来（代价只是一次元数据比对）。
     """
     from app import migrations  # noqa: F401  # 导入即注册迁移
     from app.core.migrations import apply_pending

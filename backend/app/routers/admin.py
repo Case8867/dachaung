@@ -134,6 +134,16 @@ def get_settlements(
     return ok(admin_service.list_settlements(db, status, limit))
 
 
+@router.post("/admin/settlements/{settlement_id}/payout")
+def post_settlement_payout(
+    settlement_id: str,
+    payload: dict,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_staff(STAFF_ADMIN, STAFF_FINANCE)),
+) -> dict:
+    return ok(admin_service.record_payout(db, user, settlement_id, payload))
+
+
 @router.post("/admin/settlements/{settlement_id}/status")
 def post_settlement_status(
     settlement_id: str,
