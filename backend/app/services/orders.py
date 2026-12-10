@@ -22,7 +22,8 @@ from app.models.payment import ASSIGNMENT_DIRECT, ASSIGNMENT_POOL, ProviderAssig
 from app.services.directory import get_doctor, get_guide, get_hospital, serialize_guide
 from app.services.patients import require_patient
 from app.services.pricing import quote
-from app.services.provider import optional_approved_guide
+from app.core.locks import provider_lock
+from app.services.provider import optional_approved_guide, require_accept_eligible
 from app.services.order_state import transition, try_transition
 
 EVENT_TITLES = {
@@ -180,6 +181,10 @@ def create_order(db: Session, viewer: User, payload) -> Order:
             raise ApiError(422, "陪诊师不可预约")
         if guide.get("city") != city:
             raise ApiError(422, "陪诊师不在该城市服务")
+        if (guide.get("serviceStatus") or "available") != "available":
+            raise ApiError(422, "该陪诊师当前已暂停接单")
+        if payload.hospital_id and payload.hospital_id not in guide.get("hospitalIds", []):
+            raise ApiError(422, "该陪诊师不服务所选医院")
         guide_name = guide["name"]
         pick_mode = "direct"
     else:
@@ -291,6 +296,8 @@ def list_available(db: Session, viewer: User) -> list[tuple[Order, bool]]:
     guide = _guide_for_user(db, viewer)
     if not guide:
         raise ApiError(403, "仅已审核陪诊师可查看订单广场")
+    if guide.get("serviceStatus") != "available":
+        raise ApiError(403, "陪诊师当前已暂停接单，暂不能查看订单广场")
     orders = db.scalars(
         select(Order)
         .where(
@@ -320,9 +327,20 @@ def order_access(db: Session, order_id: str, viewer: User) -> tuple[Order, bool]
 
 
 def accept_order(db: Session, viewer: User, order_id: str) -> Order:
-    guide = _guide_for_user(db, viewer)
-    if not guide:
+    guide_model = optional_approved_guide(db, viewer)
+    if not guide_model:
         raise ApiError(403, "仅已审核陪诊师可接单")
+    # 同一陪诊师串行化：防止并发分配多单（MySQL GET_LOCK；SQLite 单进程直接放行）
+    with provider_lock(viewer.guide_id) as acquired:
+        if not acquired:
+            raise ApiError(409, "系统繁忙，请稍后重试")
+        return _accept_order_locked(db, viewer, order_id, guide_model)
+
+
+def _accept_order_locked(db: Session, viewer: User, order_id: str, guide_model) -> Order:
+    guide = serialize_guide(guide_model)
+    # 接单资格：审核通过 + 未暂停 + 无进行中订单
+    require_accept_eligible(db, guide_model)
     order = db.get(Order, order_id)
     if not order:
         raise ApiError(404, "订单不存在")

@@ -1,9 +1,11 @@
 """陪诊师（provider）账号与资料。"""
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core import states
 from app.core.responses import ApiError
-from app.models import Guide, User
+from app.models import Guide, Order, User
 from app.services.directory import serialize_guide
 
 EDITABLE_FIELDS = ("name", "area", "experience", "services")
@@ -24,6 +26,27 @@ def require_approved_guide(db: Session, viewer: User) -> Guide:
     if guide is None:
         raise ApiError(403, "陪诊师资料未审核或不存在")
     return guide
+
+
+def provider_busy(db: Session, guide_id: str) -> bool:
+    """是否仍有占用中的订单（PROVIDER_BUSY_STATES）。"""
+    count = db.scalar(
+        select(func.count(Order.id)).where(
+            Order.guide_id == guide_id,
+            Order.status.in_(states.PROVIDER_BUSY_STATES),
+        )
+    )
+    return bool(count)
+
+
+def require_accept_eligible(db: Session, guide: Guide) -> None:
+    """接单资格：审核通过 + 服务状态可接单 + 无进行中订单（暂不支持并行）。"""
+    if guide.review_status != "approved":
+        raise ApiError(403, "陪诊师资料未审核通过，不能接单")
+    if (guide.service_status or "available") != "available":
+        raise ApiError(403, "陪诊师当前已暂停接单")
+    if provider_busy(db, guide.id):
+        raise ApiError(409, "已有进行中的订单，暂不能接新单")
 
 
 def guide_payload(db: Session, viewer: User) -> dict:

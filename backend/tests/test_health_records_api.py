@@ -18,6 +18,7 @@ def actors() -> dict:
             ("family", "usr_health_family", "user"),
             ("stranger", "usr_health_stranger", "user"),
             ("guide", "usr_health_guide", "guide", "guide_001"),
+            ("other_guide", "usr_health_guide2", "guide", "guide_002"),
         ]
     )
 
@@ -240,12 +241,12 @@ def test_guide_upload_requires_order_consent(client: TestClient, actors: dict):
     assert denied.status_code == 403
 
     consented = create_order(client, actors["owner"], providerUploadConsent=True)
-    accept(client, actors["guide"], consented["id"])
+    accept(client, actors["other_guide"], consented["id"])
     pay(client, actors["owner"], consented["id"])
     allowed = client.post(
         f"{BASE}/upload-batches",
         json={"uploadSource": "order", "orderId": consented["id"]},
-        headers=auth(actors["guide"]),
+        headers=auth(actors["other_guide"]),
     )
     assert allowed.status_code == 200, allowed.text
     assert allowed.json()["data"]["patientId"] == consented["patientId"]

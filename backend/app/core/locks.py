@@ -19,6 +19,36 @@ LOCK_NAME = "ancheng_jobs_tick"
 
 
 @contextmanager
+def provider_lock(guide_id: str, timeout_seconds: int = 5):
+    """按陪诊师串行化接单：避免同一人被并发分配多单。
+
+    SQLite 单进程不需要；MySQL 用连接级 GET_LOCK。
+    """
+    settings = get_settings()
+    if not settings.database_url.startswith("mysql"):
+        yield True
+        return
+    name = ("ancheng_provider_" + (guide_id or "unknown"))[:64]
+    conn = engine.connect()
+    acquired = False
+    try:
+        acquired = bool(
+            conn.execute(
+                text("SELECT GET_LOCK(:name, :timeout)"),
+                {"name": name, "timeout": timeout_seconds},
+            ).scalar()
+        )
+        yield acquired
+    finally:
+        if acquired:
+            try:
+                conn.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": name})
+            except Exception:  # noqa: BLE001
+                pass
+        conn.close()
+
+
+@contextmanager
 def job_lock(name: str = LOCK_NAME):
     settings = get_settings()
     if not settings.database_url.startswith("mysql"):

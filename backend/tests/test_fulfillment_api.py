@@ -39,9 +39,9 @@ def png_bytes() -> bytes:
     return buffer.getvalue()
 
 
-def paid_order(client: TestClient, actors: dict, **overrides) -> dict:
+def paid_order(client: TestClient, actors: dict, guide_key: str = "guide", **overrides) -> dict:
     order = create_order(client, actors["owner"], **overrides)
-    accept(client, actors["guide"], order["id"])
+    accept(client, actors[guide_key], order["id"])
     return pay(client, actors["owner"], order["id"])
 
 
@@ -71,18 +71,18 @@ def test_gps_checkin_and_manual_fallback(client: TestClient, actors: dict):
     )
     assert again.status_code == 409
 
-    other = paid_order(client, actors)
+    other = paid_order(client, actors, guide_key="other_guide")
     empty_reason = client.post(
         f"{BASE}/orders/{other['id']}/checkin/manual",
         json={"reason": "   "},
-        headers=auth(actors["guide"]),
+        headers=auth(actors["other_guide"]),
     )
     assert empty_reason.status_code == 422
 
     manual = client.post(
         f"{BASE}/orders/{other['id']}/checkin/manual",
         json={"reason": "医院内无信号"},
-        headers=auth(actors["guide"]),
+        headers=auth(actors["other_guide"]),
     )
     assert manual.status_code == 200, manual.text
     last = manual.json()["data"]["events"][-1]
@@ -102,13 +102,15 @@ def test_pickup_requires_consent_and_is_submitted_once(client: TestClient, actor
     )
     assert denied.status_code == 403
 
-    order = paid_order(client, actors, medicationPickupConsent=True)
-    arrived(client, actors["guide"], order["id"])
+    order = paid_order(
+        client, actors, guide_key="other_guide", medicationPickupConsent=True
+    )
+    arrived(client, actors["other_guide"], order["id"])
     uploaded = client.post(
         f"{BASE}/orders/{order['id']}/medication-pickup-logs",
         data={"pickupAt": "2026-12-08 10:00"},
         files={"receipt": ("receipt.png", png_bytes(), "image/png")},
-        headers=auth(actors["guide"]),
+        headers=auth(actors["other_guide"]),
     )
     assert uploaded.status_code == 200, uploaded.text
     log = uploaded.json()["data"]
@@ -124,7 +126,7 @@ def test_pickup_requires_consent_and_is_submitted_once(client: TestClient, actor
         f"{BASE}/orders/{order['id']}/medication-pickup-logs",
         data={"pickupAt": "2026-12-08 10:00"},
         files={"receipt": ("receipt.png", png_bytes(), "image/png")},
-        headers=auth(actors["guide"]),
+        headers=auth(actors["other_guide"]),
     )
     assert duplicate.status_code == 409
 
