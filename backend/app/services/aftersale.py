@@ -86,6 +86,33 @@ def cancel(db: Session, viewer: User, order_id: str, reason: str) -> Order:
         db.commit()
         return order
 
+    # 原陪诊师违约（已进入重新匹配或迟到超 30 分钟）导致患者取消：原则上全额退款，
+    # 不受"已出发/已到达"阶段限制。
+    if order.rematch_at is not None or order.late_stage >= 3:
+        refund = payments.refund_order(db, order, order.amount_cents, reason or "陪诊师违约取消")
+        transition(
+            db,
+            order,
+            states.ORDER_CANCELLED,
+            allowed_from=cancellable,
+            actor_role="user",
+            values={
+                "refund_cents": refund.amount_cents if refund else order.amount_cents,
+                "settlement_status": "REFUNDED",
+                "cancel_stage": "PROVIDER_DEFAULT",
+            },
+        )
+        add_event(
+            db,
+            order,
+            "因陪诊师违约取消订单，已全额退款",
+            "order_cancelled_provider_default",
+            viewer,
+            payload={"stage": stage, "reason": reason or ""},
+        )
+        db.commit()
+        return order
+
     if stage == STAGE_NOT_STARTED:
         refund = payments.refund_order(db, order, order.amount_cents, reason or "用户取消")
         transition(

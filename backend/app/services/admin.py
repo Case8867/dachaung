@@ -32,7 +32,12 @@ from app.models import (
     User,
 )
 from app.models import payment as pay
-from app.models.admin_ops import REPLACEMENT_CONFIRMED, REPLACEMENT_PENDING, REPLACEMENT_REJECTED
+from app.models.admin_ops import (
+    REPLACEMENT_CANCELLED,
+    REPLACEMENT_CONFIRMED,
+    REPLACEMENT_PENDING,
+    REPLACEMENT_REJECTED,
+)
 from app.models.fulfillment import COMPLAINT_REJECTED, COMPLAINT_RESOLVED
 from app.services import payments, settlement
 from app.services.order_state import transition
@@ -474,6 +479,19 @@ def confirm_replacement(
     )
     db.commit()
     return serialize_replacement(db, request)
+
+
+def cancel_pending_replacements(db: Session, order_id: str) -> int:
+    """订单取消时终止待患者确认的更换陪诊师流程。"""
+    rows = db.scalars(
+        select(ProviderReplacementRequest).where(
+            ProviderReplacementRequest.order_id == order_id,
+            ProviderReplacementRequest.status == REPLACEMENT_PENDING,
+        )
+    ).all()
+    for row in rows:
+        row.status = REPLACEMENT_CANCELLED
+    return len(rows)
 
 
 def resolve_complaint(

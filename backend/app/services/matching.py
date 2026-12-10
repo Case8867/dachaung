@@ -122,6 +122,32 @@ def reject_invitation(db: Session, viewer, invitation_id: str) -> Order:
     return order
 
 
+def cancel_pending_invitations(db: Session, order_id: str, reason: str = "") -> int:
+    """订单取消/终止替换时，关闭所有仍待处理的指定邀请，防止继续分配。"""
+    rows = db.scalars(
+        select(ProviderInvitation).where(
+            ProviderInvitation.order_id == order_id,
+            ProviderInvitation.status == states.INVITATION_INVITED,
+        )
+    ).all()
+    for invitation in rows:
+        invitation.status = states.INVITATION_CANCELLED
+        invitation.responded_at = utcnow()
+    if rows:
+        db.add(
+            OrderEvent(
+                id=new_id("event"),
+                order_id=order_id,
+                title="订单已取消，待处理邀请已关闭",
+                by_name="系统",
+                event_type="invitations_cancelled",
+                source="system",
+                payload_json={"reason": reason or "", "count": len(rows)},
+            )
+        )
+    return len(rows)
+
+
 def expire_invitations(db: Session, now=None) -> int:
     moment = now or utcnow()
     rows = db.scalars(

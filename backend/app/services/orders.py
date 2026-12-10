@@ -384,7 +384,8 @@ def accept_order(db: Session, viewer: User, order_id: str) -> Order:
 
 def cancel_order(db: Session, viewer: User, order_id: str, reason: str) -> Order:
     """取消/退款按阶段判定，见 `services/aftersale.py`（手册 §10.1–10.2）。"""
-    from app.services import aftersale, late
+    from app.services import admin as admin_service
+    from app.services import aftersale, late, matching
 
     order = db.get(Order, order_id)
     if order is None:
@@ -392,6 +393,8 @@ def cancel_order(db: Session, viewer: User, order_id: str, reason: str) -> Order
     result = aftersale.cancel(db, viewer, order_id, reason)
     if result.status in (states.ORDER_CANCELLED, states.ORDER_AFTERSALE):
         late.release_assignment_on_cancel(db, result, reason or "订单取消")
+        matching.cancel_pending_invitations(db, result.id, reason)
+        admin_service.cancel_pending_replacements(db, result.id)
         db.commit()
     return result
 
