@@ -1,6 +1,7 @@
 """M7.2.8-B：AI 健康上下文授权与边界测试。"""
 
 import secrets
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,6 +9,7 @@ from sqlalchemy import select
 
 from app.core.access import ai_profile_access
 from app.core.database import SessionLocal
+from app.core.security import utcnow
 from app.main import app
 from app.models import Binding, FamilyAuthorization, PatientProfile, User
 from app.services.ai import get_ai_provider
@@ -291,3 +293,59 @@ def test_ai_profile_access_matrix(client):
         binding.state = "revoked"
         db.flush()
         assert ai_profile_access(db, family, pid) is False
+
+
+# --------------------------------------------------------------------------
+# B-11 授权自然过期后，旧会话立即 403
+# --------------------------------------------------------------------------
+
+
+def test_expired_ai_grant_blocks_existing_conversation(client, fake):
+    actors = make_actors([("o", "usr_ba_o9", "user"), ("f", "usr_ba_f9", "user")])
+    pid = ensure_profile("usr_ba_o9")
+    set_binding("usr_ba_f9", "usr_ba_o9")
+    grant(client, actors["o"], pid, "usr_ba_f9", "FAMILY_AI_PROFILE_READ")
+
+    conv = create_conv(client, actors["f"], pid)
+    assert conv.status_code == 200, conv.text  # 授权有效时已建立会话
+
+    # 授权自然过期：把 expires_at 拨到过去（等价于授权到期）
+    with SessionLocal() as db:
+        row = db.scalar(
+            select(FamilyAuthorization).where(
+                FamilyAuthorization.patient_id == pid,
+                FamilyAuthorization.grantee_user_id == "usr_ba_f9",
+                FamilyAuthorization.permission_code == "FAMILY_AI_PROFILE_READ",
+            )
+        )
+        row.expires_at = utcnow() - timedelta(seconds=1)
+        db.commit()
+
+    # 旧会话继续发送 → 实时校验立即 403，不调用模型
+    response = send_context(client, actors["f"], conv.json()["data"]["id"])
+    assert response.status_code == 403
+    assert fake.calls == []
+
+
+# --------------------------------------------------------------------------
+# B-12 未授权请求不触发模型调用
+# --------------------------------------------------------------------------
+
+
+def test_unauthorized_context_does_not_call_model(client, fake):
+    actors = make_actors([("o", "usr_ba_o10", "user")])
+    # 代建档案：L1 允许绑定会话，L2 无 AI 授权 → 403，且不调模型
+    created = client.post(
+        f"{BASE}/patients",
+        json={"displayName": "父亲", "relationToOwner": "father"},
+        headers=auth(actors["o"]),
+    )
+    assert created.status_code == 200, created.text
+    profile_id = created.json()["data"]["id"]
+
+    conv = create_conv(client, actors["o"], profile_id)
+    assert conv.status_code == 200, conv.text
+
+    response = send_context(client, actors["o"], conv.json()["data"]["id"])
+    assert response.status_code == 403
+    assert fake.calls == []
