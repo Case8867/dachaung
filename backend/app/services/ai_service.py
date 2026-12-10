@@ -288,10 +288,27 @@ def _replay(db: Session, conversation: AiConversation, user_message: AiMessage) 
     }
 
 
+def _safe_model_text(raw: str) -> str:
+    """清洗模型标识：限长、去控制字符、拒绝疑似密钥/URL。"""
+    cleaned = "".join(ch for ch in str(raw or "") if ch.isprintable()).strip()[:64]
+    if "://" in cleaned or cleaned.startswith("sk-") or "bearer" in cleaned.lower():
+        return ""
+    return cleaned
+
+
+def _safe_model_name(provider: LLMProvider) -> str:
+    """从 Provider 提取可安全持久化的模型标识；配置未解析出模型时允许为空。"""
+    return _safe_model_text(getattr(provider, "model", ""))
+
+
 def _record_failure(
-    db: Session, conversation: AiConversation, error_class: str, duration_ms: int
+    db: Session,
+    conversation: AiConversation,
+    error_class: str,
+    duration_ms: int,
+    model: str = "",
 ) -> AiMessage:
-    """失败也落一条 FAILED 消息（content 为空），便于追踪与重试。"""
+    """失败也落一条 FAILED 消息（content 为空），记录本次尝试的模型标识。"""
     moment = utcnow()
     message = AiMessage(
         id=_new_id("aimsg"),
@@ -302,6 +319,7 @@ def _record_failure(
         client_message_id="srv_" + _new_id("m"),
         used_context=False,
         error_class=error_class,
+        model=_safe_model_text(model),
         duration_ms=duration_ms,
         created_at=moment,
     )
@@ -388,28 +406,34 @@ def send_message(
             history.append({"role": MSG_USER, "content": content})
         upstream = [{"role": "system", "content": SYSTEM_PROMPT}, *history[-MAX_CONTEXT_MESSAGES:]]
 
+        # 在调用前提取模型标识：即使上游超时/鉴权失败，仍能记录本次尝试的模型
+        model_name = _safe_model_name(provider)
+
         started = time.monotonic()
         try:
             reply = complete_once(upstream, provider=provider)
         except AiCallError as exc:
             status, message = error_http(exc.code)
-            _record_failure(db, conversation, exc.code, int((time.monotonic() - started) * 1000))
+            _record_failure(
+                db, conversation, exc.code, int((time.monotonic() - started) * 1000), model_name
+            )
             raise ApiError(status, message) from exc
         except Exception as exc:  # noqa: BLE001 - 兜底归一（自定义 Provider）
             normalized = normalize_error(exc)
             status, message = error_http(normalized.code)
-            _record_failure(db, conversation, normalized.code, int((time.monotonic() - started) * 1000))
+            _record_failure(
+                db, conversation, normalized.code, int((time.monotonic() - started) * 1000), model_name
+            )
             raise ApiError(status, message) from exc
 
         duration_ms = int((time.monotonic() - started) * 1000)
         reply = (reply or "").strip()
         if not reply or utf16_length(reply) > MAX_REPLY_CHARS:
             code = EMPTY_REPLY if not reply else "INVALID_RESPONSE"
-            _record_failure(db, conversation, code, duration_ms)
+            _record_failure(db, conversation, code, duration_ms, model_name)
             status, message = error_http(code)
             raise ApiError(status, message)
 
-        model_name = str(getattr(provider, "model", "") or "")[:64]
         assistant = AiMessage(
             id=_new_id("aimsg"),
             conversation_id=conversation.id,
