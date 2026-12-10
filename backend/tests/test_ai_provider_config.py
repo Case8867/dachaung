@@ -83,6 +83,13 @@ def test_legacy_mode_explicit():
     assert "sk-legacy" not in str(cfg.public_dict())
 
 
+@pytest.mark.parametrize("raw", [" MOCK ", "OpenAI", "LEGACY", "\tOFF\n"])
+def test_mode_value_is_normalized(raw):
+    expected = raw.strip().lower()
+    cfg = resolve_ai_config(make_settings(ai_provider_mode=raw))
+    assert cfg.mode == expected
+
+
 def test_invalid_mode_rejected():
     with pytest.raises(ValidationError):
         make_settings(ai_provider_mode="auto")

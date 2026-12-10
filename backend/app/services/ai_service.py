@@ -285,6 +285,7 @@ def _replay(db: Session, conversation: AiConversation, user_message: AiMessage) 
         "contextRefs": [],
         "contextReason": CONTEXT_REASON_NOT_ENABLED,
         "replayed": True,
+        "model": _safe_model_text(assistant.model) if assistant else "",
     }
 
 

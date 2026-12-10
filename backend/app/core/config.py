@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -112,6 +112,14 @@ class Settings(BaseSettings):
     def record_storage_dir(self) -> Path:
         path = Path(self.record_storage_path or "data/records")
         return path if path.is_absolute() else BASE_DIR / path
+
+    @field_validator("ai_provider_mode", mode="before")
+    @classmethod
+    def normalize_ai_provider_mode(cls, value):
+        """模式值容忍大小写与首尾空白；未知值仍由 Field pattern 拒绝。"""
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
 
     @model_validator(mode="after")
     def validate_production(self) -> "Settings":
