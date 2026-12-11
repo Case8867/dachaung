@@ -352,20 +352,20 @@ def test_stream_rate_limit_emits_error_event(client, token, monkeypatch):
 
 
 def test_stream_route_disconnect_leaves_interrupted_and_releases_lock(client, token):
-    """P2：StreamingResponse 包装层断连——INTERRUPTED、无永久 PENDING、锁释放。
+    """路由包装层断连——INTERRUPTED、无永久 PENDING、锁释放、可继续发消息。
 
-    限制说明：本机 Starlette/TestClient 的 ASGI 层模拟 http.disconnect 会导致
-    stream_response 死循环（无法在 pytest 内可靠终止），因此采用与路由 generate()
-    同构的 StreamingResponse 包装生成器，部分消费后关闭它，覆盖「路由包装层→
-    服务生成器」而非仅直接 gen.close()。真实网络断连未在 ASGI 层验证。
+    使用路由真实的 `sse_event_stream()` 作为外层生成器，部分消费后只关闭外层，
+    不直接操作服务层 events。验证外层 finally 能把关闭传播到服务层完成清理。
+
+    限制说明：本机 Starlette/TestClient 的 ASGI `http.disconnect` 模拟会导致
+    stream_response 死循环，且新版 Starlette 对同步生成器的 aclose 不传播到源
+    生成器；因此覆盖「路由包装层→服务生成器」的真实代码链路，但不等同于真实
+    网络断连，真实网络断连未在 ASGI 层验证。
     """
     from types import SimpleNamespace
 
-    import asyncio
-    import json as _json
-    from fastapi.responses import StreamingResponse
-
     from app.core.locks import named_lock
+    from app.routers.ai import sse_event_stream
     from app.services import ai_service as svc
 
     provider = StreamProvider(("第一部分", "第二部分", "第三部分"))
@@ -382,30 +382,14 @@ def test_stream_route_disconnect_leaves_interrupted_and_releases_lock(client, to
 
     db = SessionLocal()
     events = svc.stream_message_events(db, viewer, cid, payload, provider)
-
-    def generate():
-        for event in events:
-            yield (
-                f"event: {event.get('type', 'message')}\ndata: "
-                f"{_json.dumps(event, ensure_ascii=False, separators=(',', ':'))}\n\n"
-            )
-
-    # 构造真实 StreamingResponse 并取得其 ASGI 包装迭代器，部分消费后 aclose
-    response = StreamingResponse(generate(), media_type="text/event-stream")
-    wrapper = response.body_iterator
-
-    async def consume_partial():
-        frames = []
-        async for frame in wrapper:
-            frames.append(frame)
-            if '"type":"delta"' in frame:
-                break
-        await wrapper.aclose()
-        return frames
-
-    frames = asyncio.run(consume_partial())
+    outer = sse_event_stream(events)  # 真实路由包装层
+    frames = []
+    for frame in outer:
+        frames.append(frame)
+        if '"type":"delta"' in frame:
+            break
     assert any('"type":"delta"' in f for f in frames)
-    events.close()
+    outer.close()  # 只关闭外层路由包装生成器；不直接调用 events.close()
     db.close()
 
     with SessionLocal() as check:

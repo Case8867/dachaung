@@ -1,12 +1,13 @@
-"""统一 LLM Provider 层（M7.2.8-C-1/C-3/C-3.1）。
+"""统一 LLM Provider 层（M7.2.8-C-1/C-3/C-3.1/C-4/C-4.1）。
 
 唯一的模型调用入口与错误分类来源：
 - 四种模式由 `AI_PROVIDER_MODE` 显式决定：off / mock / openai / legacy；
 - `legacy` 为旧网关 `{messages}->{'reply'}`，仅显式启用；openai 不隐式回落到它；
-- `OpenAiCompatProvider` 实现标准 Chat Completions 文本调用（本层不做 SSE，留 C-4）；
+- `OpenAiCompatProvider` 实现标准 Chat Completions 文本调用与 SSE 流式增量读取
+  （`Client.stream()` 逐 data 行解析 delta，C-4/C-4.1 已实现）；
 - `MockProvider` 仅在非生产环境显式开启，回复带明确 mock 来源标识；
 - 所有 Provider 把底层异常转成结构化 `AiCallError`，业务层只按 error code 映射；
-- `stream()` 契约保留，真实流式在 C-4 实现。
+- `stream_once()` 为流式统一入口，非流式仍走 `complete_once()`。
 
 工具编排（`handle_message` 等）位于 `services/ai_tools.py`，本层只负责模型调用。
 """

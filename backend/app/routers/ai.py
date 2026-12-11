@@ -5,6 +5,7 @@ A 阶段不提供健康上下文，`contextReason` 恒为 `NOT_ENABLED`。
 """
 
 import json
+from typing import Iterator
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
@@ -19,6 +20,48 @@ from app.services import ai_service
 from app.services.llm import get_provider
 
 router = APIRouter(tags=["ai"])
+
+
+def sse_frame(event: dict) -> str:
+    """把事件 dict 编码为 SSE 帧（紧凑 JSON，避免换行污染帧）。"""
+    return (
+        f"event: {event.get('type', 'message')}\ndata: "
+        f"{json.dumps(event, ensure_ascii=False, separators=(',', ':'))}\n\n"
+    )
+
+
+def sse_event_stream(events) -> Iterator[str]:
+    """SSE 响应包装层：异常统一转 error 事件；finally 主动关闭内层服务生成器。
+
+    幂等关闭且不捕获 GeneratorExit，保证客户端断开能传播到服务层完成 INTERRUPTED
+    清理与锁释放。提取为模块级函数以便断连测试直接覆盖真实路由包装逻辑。
+    """
+    try:
+        try:
+            for event in events:
+                if not isinstance(event, dict):
+                    continue
+                yield sse_frame(event)
+        except ApiError as exc:
+            yield sse_frame(
+                {
+                    "type": "error",
+                    "errorClass": "API_ERROR",
+                    "status": exc.status_code,
+                    "message": exc.message,
+                }
+            )
+        except Exception:  # noqa: BLE001 - 不泄漏上游异常/密钥/正文
+            yield sse_frame(
+                {
+                    "type": "error",
+                    "errorClass": "UPSTREAM_ERROR",
+                    "status": 500,
+                    "message": "AI 服务调用失败",
+                }
+            )
+    finally:
+        events.close()
 
 
 @router.post("/ai/conversations")
@@ -85,41 +128,8 @@ def post_message_stream(
     ai_service._validate_stream_request(db, user, conversation_id, payload)
     events = ai_service.stream_message_events(db, user, conversation_id, payload, provider)
 
-    def sse_frame(event: dict) -> str:
-        return (
-            f"event: {event.get('type', 'message')}\ndata: "
-            f"{json.dumps(event, ensure_ascii=False, separators=(',', ':'))}\n\n"
-        )
-
-    def generate():
-        """SSE 响应一旦开始，所有异常都必须以 error 事件表达，不得逃出生成器。"""
-        try:
-            for event in events:
-                if not isinstance(event, dict):
-                    continue
-                yield sse_frame(event)
-        except ApiError as exc:
-            # 锁竞争(409)/限流(429)/权限变化等：保留状态码语义，文案由服务端定义
-            yield sse_frame(
-                {
-                    "type": "error",
-                    "errorClass": "API_ERROR",
-                    "status": exc.status_code,
-                    "message": exc.message,
-                }
-            )
-        except Exception:  # noqa: BLE001 - 不泄漏上游异常/密钥/正文
-            yield sse_frame(
-                {
-                    "type": "error",
-                    "errorClass": "UPSTREAM_ERROR",
-                    "status": 500,
-                    "message": "AI 服务调用失败",
-                }
-            )
-
     return StreamingResponse(
-        generate(),
+        sse_event_stream(events),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
