@@ -99,22 +99,27 @@ Page({
   async restoreServerConversation(e, silent) {
     const id = e && e.currentTarget && e.currentTarget.dataset.id;
     if (!id || this.data.busy) return;
+    const requestGen = (this.conversationRequestGen = (this.conversationRequestGen || 0) + 1);
     try {
       const [conv, page] = await Promise.all([
         store.aiGetConversation(id),
         store.aiMessages(id, '', 50),
       ]);
+      // 代次保护：期间用户又切换/新建了会话，丢弃本次过期结果
+      if (this.conversationRequestGen !== requestGen || this.unloaded) return;
       const rows = Array.isArray(page) ? page : (page.items || page.messages || []);
       const messages = rows.map(m => ({ id: m.id, role: m.role, content: m.content, status: m.status, errorClass: m.errorClass, usedContext: m.usedContext }));
       this.conversationId = id;
       wx.setStorageSync(activeKey(), id);
-      if (!this.unloaded) this.setData({
+      this.setData({
         messages, contextEnabled: !!conv.contextEnabled,
         showHistory: false, error: '', scrollTarget: 'chat-bottom',
       });
       if (!silent) wx.showToast({ title: '已切换会话', icon: 'none' });
     } catch (error) {
-      if (!silent && !this.unloaded) this.setData({ error: error.message || '会话加载失败' });
+      if (this.conversationRequestGen === requestGen && !silent && !this.unloaded) {
+        this.setData({ error: error.message || '会话加载失败' });
+      }
     }
   },
 
@@ -157,14 +162,19 @@ Page({
     this.saveDraft();
   },
 
-  async archiveConversation() {
-    if (!this.data.serverMode || !this.conversationId || this.data.busy) return;
+  async archiveConversation(e) {
+    if (!this.data.serverMode || this.data.busy) return;
+    const id = e && e.currentTarget && e.currentTarget.dataset.id;
+    if (!id) return;
     try {
-      await store.aiArchiveConversation(this.conversationId);
-      wx.removeStorageSync(activeKey());
+      await store.aiArchiveConversation(id);
       wx.showToast({ title: '已归档', icon: 'none' });
       await this.reloadConversations();
-      await this.newConversation();
+      if (id === this.conversationId) {
+        // 归档的是当前会话：清空并新建，避免继续在已归档会话上操作
+        wx.removeStorageSync(activeKey());
+        await this.newConversation();
+      }
     } catch (error) { ui.notify(error); }
   },
 
@@ -210,12 +220,17 @@ Page({
 
     const userMsg = { id: clientId('u'), role: 'user', content };
     const assistantId = clientId('a');
+    if (!this.data.serverMode) {
+      // demo 分支保留旧语义：只追加用户消息，成功后由 sendDemo 追加回复
+      const messages = [...this.data.messages, userMsg];
+      this.setData({ busy: true, error: '', draft: '', messages, scrollTarget: 'chat-bottom' });
+      this.saveDraft();
+      return this.sendDemo(content, messages, current);
+    }
     const messages = [...this.data.messages, userMsg, { id: assistantId, role: 'assistant', content: '', streaming: true }];
     this.setData({ busy: true, error: '', draft: '', messages, scrollTarget: 'chat-bottom' });
     this.saveDraft();
-
-    if (!this.data.serverMode) return this.sendDemo(content, messages, current);
-    return this.sendServer(content, messages, assistantId, current);
+    return this.sendServer(content, messages, userMsg.id, assistantId, current);
   },
 
   async sendDemo(content, messages, current) {
@@ -229,7 +244,7 @@ Page({
       const result = await store.agentReply(context);
       if (!result || typeof result.reply !== 'string' || !result.reply.trim()) throw new Error('智能体未返回有效回复，请重试');
       if (!current()) return;
-      const next = messages.slice(0, -1).concat([{ id: clientId('a'), role: 'assistant', content: result.reply }]);
+      const next = messages.concat([{ id: clientId('a'), role: 'assistant', content: result.reply }]);
       const recent = next.slice(-60);
       this.saveDemoConversation(recent);
       if (!this.unloaded) this.setData({ messages: recent, scrollTarget: 'chat-bottom' });
@@ -241,10 +256,10 @@ Page({
     } finally { if (current() && !this.unloaded) this.setData({ busy: false }); }
   },
 
-  sendServer(content, messages, assistantId, current) {
+  sendServer(content, messages, userMsgId, assistantId, current) {
     const cid = this.conversationId;
     if (!cid) {
-      this.setData({ messages: messages.slice(0, -1), error: '会话未就绪，请新建会话后重试', busy: false });
+      this.setData({ messages: messages.slice(0, -2), error: '会话未就绪，请新建会话后重试', busy: false });
       return;
     }
     const clientMessageId = clientId('cli');
@@ -256,6 +271,14 @@ Page({
       finished = true;
       this.streamTask = null;
       if (!this.unloaded) this.setData({ messages: updates, scrollTarget: 'chat-bottom', busy: false, ...(extra || {}) });
+    };
+    // 失败时移除本次追加的 user 与空 assistant，仅回填草稿，避免重发时消息重复
+    const revertOnError = (message) => {
+      finish(messages.filter(m => m.id !== userMsgId && m.id !== assistantId), {
+        draft: content,
+        error: message + '，问题已保留，可再次发送。',
+      });
+      wx.setStorageSync('ai-draft-' + String(this.session || '').slice(-12), content);
     };
     try {
       this.streamTask = store.aiStreamMessage(cid, { content, clientMessageId, useContext }, {
@@ -271,17 +294,11 @@ Page({
           const updated = messages.map(m => m.id === assistantId ? { ...m, content: finalContent, streaming: false, status: finalMsg.status || 'COMPLETED' } : m);
           finish(updated);
         },
-        onError: (message) => {
-          finish(messages.filter(m => m.id !== assistantId), {
-            draft: content,
-            error: message + '，问题已保留，可再次发送。',
-          });
-          wx.setStorageSync('ai-draft-' + String(this.session || '').slice(-12), content);
-        },
+        onError: (message) => revertOnError(message),
       });
-      if (!this.streamTask) { finish(messages.filter(m => m.id !== assistantId), { draft: content, error: '当前微信版本不支持流式回复，请升级微信后重试' }); }
+      if (!this.streamTask) { revertOnError('当前微信版本不支持流式回复，请升级微信后重试'); }
     } catch (error) {
-      finish(messages.filter(m => m.id !== assistantId), { draft: content, error: error.message || '发送失败，请重试' });
+      revertOnError(error.message || '发送失败，请重试');
     }
   },
 });
