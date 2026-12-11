@@ -130,3 +130,78 @@ def test_stream_once_normalizes_custom_error():
     with pytest.raises(llm.AiCallError) as exc:
         list(llm.stream_once([{"role": "user", "content": "hi"}], provider=Bad()))
     assert exc.value.code == llm.UPSTREAM_ERROR
+
+
+def test_stream_is_incremental_and_closes_on_generator_exit():
+    """真正增量：首个 delta 在上游未结束时产出；提前关闭触底流关闭。"""
+    import threading
+
+    upstream_done = threading.Event()
+    first_delta_seen = threading.Event()
+    response_closed = threading.Event()
+
+    def sse_chunk(content: str) -> bytes:
+        return (sse_line(content) + "\n\n").encode()
+
+    class StreamingTransport(httpx.BaseTransport):
+        def handle_request(self, request):
+            def content():
+                yield sse_chunk("第一段")
+                # 等待消费者确认已收到第一个 delta，才继续；证明无需完整响应体
+                assert first_delta_seen.wait(3), "first delta not consumed before upstream continues"
+                yield sse_chunk("第二段")
+                yield b"data: [DONE]\n\n"
+                upstream_done.set()
+                yield b""
+
+            class GenStream(httpx.SyncByteStream):
+                def __iter__(self):
+                    return content()
+
+            return httpx.Response(
+                200,
+                stream=GenStream(),
+                headers={"Content-Type": "text/event-stream"},
+                request=request,
+            )
+
+    # 用包装 client 监听 close（httpx.Response.close 由 stream 上下文调用）
+    transport = StreamingTransport()
+
+    class WatchedTransport(httpx.BaseTransport):
+        def handle_request(self, request):
+            response = transport.handle_request(request)
+            original_close = response.close
+
+            def close():
+                response_closed.set()
+                original_close()
+
+            response.close = close
+            return response
+
+    client = httpx.Client(transport=WatchedTransport())
+    provider = llm.OpenAiCompatProvider(cfg(), client=client)
+    gen = provider.stream([{"role": "user", "content": "hi"}])
+
+    first = next(gen)
+    assert first == {"type": "delta", "content": "第一段"}
+    first_delta_seen.set()  # 上游可以继续，但我们选择提前关闭
+
+    # 消费者提前关闭：底层流必须释放，且不应继续消费后续数据
+    gen.close()
+    client.close()
+    assert response_closed.is_set()
+    assert not upstream_done.is_set()  # 未读取到 [DONE] 即中止，证明未缓冲完整响应
+
+
+def test_stream_upstream_exception_is_structured():
+    def handler(request):
+        raise httpx.ConnectError("boom")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    provider = llm.OpenAiCompatProvider(cfg(), client=client)
+    with pytest.raises(llm.AiCallError) as exc:
+        list(provider.stream([{"role": "user", "content": "hi"}]))
+    client.close()
+    assert exc.value.code == llm.UPSTREAM_ERROR

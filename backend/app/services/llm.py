@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
 from typing import Iterator, Protocol
 
 import httpx
@@ -53,14 +52,19 @@ RETRYABLE_CODES = frozenset({RATE_LIMITED, UPSTREAM_TIMEOUT, UPSTREAM_ERROR})
 RETRYABLE_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
 
 
-@dataclass(frozen=True)
 class AiCallError(RuntimeError):
-    """结构化模型调用错误；message 为对外安全文案，detail 仅用于服务端日志。"""
+    """结构化模型调用错误；对外文案由 code 决定，detail 仅用于服务端日志。
 
-    code: str
-    detail: str = ""
+    普通类而非 frozen dataclass：异常在 contextlib/生成器退出时需要被设置
+    `__traceback__`，frozen 会抛 FrozenInstanceError 掩盖真实错误码。
+    """
 
-    def __str__(self) -> str:  # 保持 RuntimeError 的字符串语义，便于兼容调用方
+    def __init__(self, code: str, detail: str = ""):
+        self.code = code
+        self.detail = detail
+        super().__init__(ERROR_HTTP.get(code, (502, "AI 服务调用失败"))[1])
+
+    def __str__(self) -> str:
         return ERROR_HTTP.get(self.code, (502, "AI 服务调用失败"))[1]
 
 
@@ -192,7 +196,7 @@ class LegacyGatewayProvider(_BaseProvider):
             except Exception as exc:  # noqa: BLE001
                 normalized = normalize_error(exc)
                 if normalized.code not in RETRYABLE_CODES or attempt >= self.cfg.max_retries:
-                    raise normalized from exc
+                    raise normalized
                 last = normalized
                 time.sleep(min(0.2 * (2**attempt), 1.0))
         raise last or AiCallError(UPSTREAM_ERROR)
@@ -243,13 +247,17 @@ class OpenAiCompatProvider(_BaseProvider):
             except Exception as exc:  # noqa: BLE001 - 归一到底层错误码
                 normalized = normalize_error(exc)
                 if normalized.code not in RETRYABLE_CODES or attempt >= self.cfg.max_retries:
-                    raise normalized from exc
+                    raise normalized
                 last = normalized
                 time.sleep(min(0.2 * (2**attempt), 1.0))
         raise last or AiCallError(UPSTREAM_ERROR)
 
     def stream(self, messages: list[dict], *, timeout: float | None = None) -> Iterator[dict]:
-        """标准 OpenAI SSE 流式：逐 data 事件产出 delta；错误统一 AiCallError。"""
+        """真正的 HTTP 增量 SSE：Client.stream() 在数据到达时逐行解析。
+
+        上下文管理器保证响应体与连接在任何退出路径（正常结束/异常/生成器关闭）
+        都被关闭；错误统一为 AiCallError，不泄漏请求头或用户正文。
+        """
         if not self.cfg.base_url or not self.cfg.model or not self.cfg.api_key:
             raise AiCallError(NOT_CONFIGURED, detail="base_url/model/api_key missing")
         headers = {
@@ -257,23 +265,26 @@ class OpenAiCompatProvider(_BaseProvider):
             "Content-Type": "application/json",
         }
         payload = {"model": self.cfg.model, "messages": messages, "stream": True}
+        per_request_timeout = timeout or self.cfg.timeout
         try:
             if self._client is not None:
-                response = self._client.post(
-                    self.url, json=payload, headers=headers, timeout=timeout or self.cfg.timeout
-                )
+                with self._client.stream(
+                    "POST", self.url, json=payload, headers=headers, timeout=per_request_timeout
+                ) as response:
+                    if response.status_code >= 400:
+                        raise _status_error(response.status_code)
+                    yield from _iter_sse_deltas(response)
             else:
-                response = httpx.post(
-                    self.url, json=payload, headers=headers, timeout=timeout or self.cfg.timeout
-                )
-            if response.status_code >= 400:
-                raise _status_error(response.status_code)
-            response.raise_for_status()
-            yield from _iter_sse_deltas(response)
+                with httpx.Client(timeout=per_request_timeout) as client:
+                    with client.stream("POST", self.url, json=payload, headers=headers) as response:
+                        if response.status_code >= 400:
+                            raise _status_error(response.status_code)
+                        yield from _iter_sse_deltas(response)
         except AiCallError:
             raise
-        except Exception as exc:  # noqa: BLE001
-            raise normalize_error(exc) from exc
+        except Exception as exc:  # noqa: BLE001 - 归一到底层错误码
+            normalized = normalize_error(exc)
+            raise normalized
 
 
 def _iter_sse_deltas(response: httpx.Response) -> Iterator[dict]:
@@ -291,7 +302,7 @@ def _iter_sse_deltas(response: httpx.Response) -> Iterator[dict]:
 
             data = json.loads(raw)
         except Exception as exc:  # noqa: BLE001
-            raise AiCallError(INVALID_RESPONSE, detail="invalid sse json") from exc
+            raise AiCallError(INVALID_RESPONSE, detail="invalid sse json")
         if not isinstance(data, dict):
             raise AiCallError(INVALID_RESPONSE, detail="sse payload not object")
         choices = data.get("choices")
@@ -323,7 +334,7 @@ def _parse_chat_completions(response: httpx.Response) -> str:
     try:
         data = response.json()
     except Exception as exc:  # noqa: BLE001
-        raise AiCallError(INVALID_RESPONSE, detail="invalid json") from exc
+        raise AiCallError(INVALID_RESPONSE, detail="invalid json")
     if not isinstance(data, dict):
         raise AiCallError(INVALID_RESPONSE, detail="response not object")
     choices = data.get("choices")
@@ -377,7 +388,7 @@ def complete_once(
     except AiCallError:
         raise
     except Exception as exc:  # noqa: BLE001 - 兼容测试替身/自定义 Provider
-        raise normalize_error(exc) from exc
+        raise normalize_error(exc)
 
 
 def stream_once(
@@ -390,4 +401,4 @@ def stream_once(
     except AiCallError:
         raise
     except Exception as exc:  # noqa: BLE001
-        raise normalize_error(exc) from exc
+        raise normalize_error(exc)
