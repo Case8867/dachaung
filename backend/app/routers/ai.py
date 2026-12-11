@@ -15,7 +15,7 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.responses import ApiError, ok
 from app.models import User
-from app.schemas.ai import CreateConversationRequest, SendMessageRequest
+from app.schemas.ai import CreateConversationRequest, SendMessageRequest, UpdateContextRequest
 from app.services import ai_service
 from app.services.llm import get_provider
 
@@ -136,6 +136,17 @@ def post_message_stream(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.patch("/ai/conversations/{conversation_id}/context")
+def patch_context(
+    conversation_id: str,
+    payload: UpdateContextRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict:
+    """显式开关会话健康上下文；开启需 AI 专属授权。"""
+    return ok(ai_service.set_context_enabled(db, user, conversation_id, payload.enabled))
 
 
 @router.post("/ai/conversations/{conversation_id}/archive")

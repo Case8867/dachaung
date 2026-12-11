@@ -12,6 +12,10 @@ class CreateConversationRequest(CamelModel):
     title: str = Field(default="", max_length=80)
 
 
+class UpdateContextRequest(CamelModel):
+    enabled: bool = Field(alias="enabled")
+
+
 class SendMessageRequest(CamelModel):
     content: str = Field(min_length=1, max_length=4000)
     client_message_id: str = Field(alias="clientMessageId", default="", max_length=64)

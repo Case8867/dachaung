@@ -33,6 +33,7 @@ from app.models.ai import (
     MSG_USER,
 )
 from app.models.patient import PROFILE_ACTIVE
+from app.services.ai_context import build_ai_context, format_context_for_model
 from app.services.ai_prompts import SYSTEM_PROMPT
 from app.services.llm import (
     AiCallError,
@@ -170,6 +171,38 @@ def create_conversation(db: Session, viewer: User, payload) -> dict:
         updated_at=moment,
     )
     db.add(conversation)
+    db.commit()
+    return serialize_conversation(conversation)
+
+
+def _upstream_with_context(
+    db: Session,
+    viewer: User,
+    conversation: AiConversation,
+    messages: list[dict],
+    payload,
+    model_name: str,
+) -> tuple[list[dict], dict]:
+    """在服务端历史前注入白名单健康上下文；关闭时保持 NOT_ENABLED 语义。"""
+    context = build_ai_context(
+        db, viewer, conversation, use_context=bool(getattr(payload, "use_context", False)),
+        model=model_name,
+    )
+    upstream = [{"role": "system", "content": SYSTEM_PROMPT}]
+    if context.get("enabled"):
+        upstream.append({"role": "system", "content": format_context_for_model(context)})
+    upstream.extend(messages[-MAX_CONTEXT_MESSAGES:])
+    return upstream, context
+
+
+def set_context_enabled(db: Session, viewer: User, conversation_id: str, enabled: bool) -> dict:
+    """显式开关会话健康上下文；开启前必须通过该患者的 AI 专属授权。"""
+    conversation = _conversation_for(db, viewer, conversation_id)
+    if enabled:
+        require_ai_profile_read(db, viewer, conversation.patient_id)
+    conversation.context_enabled = bool(enabled)
+    conversation.context_code = "AI_CONTEXT_ON" if enabled else ""
+    conversation.updated_at = utcnow()
     db.commit()
     return serialize_conversation(conversation)
 
@@ -425,10 +458,17 @@ def send_message(
         history = _history_for_upstream(db, conversation.id)
         if not history or history[-1]["role"] != MSG_USER:
             history.append({"role": MSG_USER, "content": content})
-        upstream = [{"role": "system", "content": SYSTEM_PROMPT}, *history[-MAX_CONTEXT_MESSAGES:]]
 
         # 在调用前提取模型标识：即使上游超时/鉴权失败，仍能记录本次尝试的模型
         model_name = _safe_model_name(provider)
+        upstream, context = _upstream_with_context(
+            db, viewer, conversation, history, payload, model_name
+        )
+        context_refs = context.get("refs") or []
+        if context.get("enabled"):
+            user_message.used_context = True
+            user_message.context_refs = context_refs
+            db.commit()
 
         started = time.monotonic()
         try:
@@ -462,7 +502,8 @@ def send_message(
             content=reply,
             status=MSG_COMPLETED,
             client_message_id="srv_" + _new_id("m"),
-            used_context=False,
+            used_context=bool(context.get("enabled")),
+            context_refs=context_refs or None,
             model=model_name,
             duration_ms=duration_ms,
             created_at=utcnow(),
@@ -475,9 +516,13 @@ def send_message(
     return {
         "userMessage": serialize_message(user_message),
         "assistantMessage": serialize_message(assistant),
-        "usedContext": False,
-        "contextRefs": [],
-        "contextReason": CONTEXT_REASON_NOT_ENABLED,
+        "usedContext": bool(context.get("enabled")),
+        "contextRefs": context_refs,
+        "contextReason": (
+            CONTEXT_REASON_NOT_ENABLED
+            if not bool(getattr(payload, "use_context", False))
+            else context.get("reason", "NOT_ENABLED")
+        ),
         "replayed": False,
         "model": model_name,
     }
@@ -586,8 +631,15 @@ def stream_message_events(
         history = _history_for_upstream(db, conversation.id)
         if not history or history[-1]["role"] != MSG_USER:
             history.append({"role": MSG_USER, "content": content})
-        upstream = [{"role": "system", "content": SYSTEM_PROMPT}, *history[-MAX_CONTEXT_MESSAGES:]]
         model_name = _safe_model_name(provider)
+        upstream, context = _upstream_with_context(
+            db, viewer, conversation, history, payload, model_name
+        )
+        context_refs = context.get("refs") or []
+        if context.get("enabled"):
+            user_message.used_context = True
+            user_message.context_refs = context_refs
+            db.commit()
 
         # 助手消息先以 PENDING 落库，保证断连时也能定位到未完成记录
         assistant = AiMessage(
@@ -597,7 +649,8 @@ def stream_message_events(
             content="",
             status="PENDING",
             client_message_id="srv_" + _new_id("m"),
-            used_context=False,
+            used_context=bool(context.get("enabled")),
+            context_refs=context_refs or None,
             model=model_name,
             created_at=utcnow(),
         )
@@ -610,6 +663,13 @@ def stream_message_events(
             "userMessage": serialize_message(user_message),
             "assistantMessageId": assistant.id,
             "model": model_name,
+            "usedContext": bool(context.get("enabled")),
+            "contextRefs": context_refs,
+            "contextReason": (
+                CONTEXT_REASON_NOT_ENABLED
+                if not bool(getattr(payload, "use_context", False))
+                else context.get("reason", "NOT_ENABLED")
+            ),
             "replayed": False,
         }
         yield {"type": "start", "assistantMessageId": assistant.id}
