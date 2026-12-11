@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.core.database import SessionLocal
+from app.core.responses import ApiError
 from app.core.security import digest_token, new_token, utcnow
 from app.main import app
 from app.models import AiMessage, Session as UserSession, User
@@ -268,3 +269,173 @@ def test_stream_concurrent_distinct_messages_keep_pairing(tmp_path):
     for msg in assistants:
         assert msg.status == "COMPLETED"
         assert msg.content == "AB"
+
+
+def test_stream_lock_contention_emits_error_event(tmp_path):
+    """P1-2：响应已建立后的锁竞争用 SSE error 事件表达，不抛异常。"""
+    from types import SimpleNamespace
+
+    from app.core.database import Base
+    from app.core.locks import named_lock
+    from app.models import AiConversation, PatientProfile
+    from app.models.patient import PROFILE_ACTIVE
+    from app.services import ai_service as svc
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import NullPool
+
+    engine = create_engine(
+        "sqlite:///" + str(tmp_path / "lock.db"),
+        connect_args={"check_same_thread": False},
+        poolclass=NullPool,
+    )
+    Base.metadata.create_all(engine)
+    Sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    with Sessions() as db:
+        user = User(id="usr_lock", name="用户", role="user")
+        db.add(user)
+        db.flush()
+        db.add(PatientProfile(id="p_lock", owner_user_id=user.id, self_user_id=user.id, display_name="本人", status=PROFILE_ACTIVE))
+        conv = AiConversation(id="conv_lock", user_id=user.id, patient_id="p_lock", status="ACTIVE")
+        db.add(conv)
+        db.commit()
+
+    with named_lock("ai_conv_conv_lock", timeout_seconds=0.01) as held:
+        assert held
+        with Sessions() as db:
+            viewer = db.get(User, "usr_lock")
+            payload = SimpleNamespace(content="hi", client_message_id="lock-1", use_context=False)
+            events = list(svc.stream_message_events(db, viewer, "conv_lock", payload, StreamProvider()))
+    engine.dispose()
+
+    assert events[0]["type"] == "error"
+    assert events[0]["errorClass"] == "CONVERSATION_BUSY"
+    assert events[0]["status"] == 409
+
+
+def test_stream_rate_limit_emits_error_event(client, token, monkeypatch):
+    """P1-2：限流在生成器内以 error 事件表达，不逃异常。"""
+    from fastapi import HTTPException
+
+    called = []
+
+    def fake_check_rate(db, user_id, action, limit):
+        called.append((user_id, action, limit))
+        raise ApiError(429, "请求过于频繁，请稍后再试")
+
+    monkeypatch.setattr("app.services.ai_service.check_rate", fake_check_rate)
+    # 路由前置校验不调用 check_rate；仅生成器内触发
+    with SessionLocal() as db:
+        from app.core.security import digest_token
+        uid = db.scalar(
+            select(UserSession.user_id).where(
+                UserSession.token_digest == digest_token(token)
+            )
+        )
+    assert uid
+    app.dependency_overrides[get_provider] = lambda: StreamProvider()
+    try:
+        cid = conv_id(client, token)
+        response = client.post(
+            f"{BASE}/ai/conversations/{cid}/messages/stream",
+            json={"content": "你好", "clientMessageId": "rate-1"},
+            headers=auth(token),
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200  # SSE 流本身成功建立
+    events = parse_sse(response.text)
+    assert events[0][1]["errorClass"] == "RATE_LIMITED"
+    assert events[0][1]["status"] == 429
+    assert called
+
+
+def test_stream_route_disconnect_leaves_interrupted_and_releases_lock(client, token):
+    """P2：StreamingResponse 包装层断连——INTERRUPTED、无永久 PENDING、锁释放。
+
+    限制说明：本机 Starlette/TestClient 的 ASGI 层模拟 http.disconnect 会导致
+    stream_response 死循环（无法在 pytest 内可靠终止），因此采用与路由 generate()
+    同构的 StreamingResponse 包装生成器，部分消费后关闭它，覆盖「路由包装层→
+    服务生成器」而非仅直接 gen.close()。真实网络断连未在 ASGI 层验证。
+    """
+    from types import SimpleNamespace
+
+    import asyncio
+    import json as _json
+    from fastapi.responses import StreamingResponse
+
+    from app.core.locks import named_lock
+    from app.services import ai_service as svc
+
+    provider = StreamProvider(("第一部分", "第二部分", "第三部分"))
+    with SessionLocal() as db:
+        from app.core.security import digest_token
+        uid = db.scalar(
+            select(UserSession.user_id).where(
+                UserSession.token_digest == digest_token(token)
+            )
+        )
+        viewer = db.get(User, uid)
+    cid = conv_id(client, token)
+    payload = SimpleNamespace(content="路由断连", client_message_id="route-disc-1", use_context=False)
+
+    db = SessionLocal()
+    events = svc.stream_message_events(db, viewer, cid, payload, provider)
+
+    def generate():
+        for event in events:
+            yield (
+                f"event: {event.get('type', 'message')}\ndata: "
+                f"{_json.dumps(event, ensure_ascii=False, separators=(',', ':'))}\n\n"
+            )
+
+    # 构造真实 StreamingResponse 并取得其 ASGI 包装迭代器，部分消费后 aclose
+    response = StreamingResponse(generate(), media_type="text/event-stream")
+    wrapper = response.body_iterator
+
+    async def consume_partial():
+        frames = []
+        async for frame in wrapper:
+            frames.append(frame)
+            if '"type":"delta"' in frame:
+                break
+        await wrapper.aclose()
+        return frames
+
+    frames = asyncio.run(consume_partial())
+    assert any('"type":"delta"' in f for f in frames)
+    events.close()
+    db.close()
+
+    with SessionLocal() as check:
+        msg = check.scalar(
+            select(AiMessage).where(
+                AiMessage.conversation_id == cid, AiMessage.role == "assistant"
+            ).order_by(AiMessage.created_at.desc())
+        )
+        assert msg is not None
+        assert msg.status == "INTERRUPTED"
+        assert "第一部分" in msg.content
+        assert msg.status != "COMPLETED"
+        pending = check.scalars(
+            select(AiMessage).where(
+                AiMessage.conversation_id == cid, AiMessage.status == "PENDING"
+            )
+        ).all()
+        assert pending == []
+
+    with named_lock("ai_conv_" + cid, timeout_seconds=0.5) as acquired:
+        assert acquired
+
+    app.dependency_overrides[get_provider] = lambda: StreamProvider(("新回复",))
+    try:
+        again = client.post(
+            f"{BASE}/ai/conversations/{cid}/messages/stream",
+            json={"content": "继续", "clientMessageId": "route-disc-2"},
+            headers=auth(token),
+        )
+    finally:
+        app.dependency_overrides.clear()
+    assert again.status_code == 200
+    assert any(t == "done" for t, _ in parse_sse(again.text))

@@ -531,7 +531,14 @@ def stream_message_events(
 
     with locks.named_lock("ai_conv_" + conversation.id, timeout_seconds=1) as acquired:
         if not acquired:
-            raise ApiError(409, "上一条消息仍在生成中，请稍后再试")
+            # SSE 响应已建立：用 error 事件表达 409，不抛异常逃出生成器
+            yield {
+                "type": "error",
+                "errorClass": "CONVERSATION_BUSY",
+                "status": 409,
+                "message": "上一条消息仍在生成中，请稍后再试",
+            }
+            return
 
         # 锁内二次幂等
         existing = db.scalar(
@@ -546,7 +553,17 @@ def stream_message_events(
             yield {"type": "done", "replay": replay}
             return
 
-        check_rate(db, viewer.id, "ai_message", 10)
+        try:
+            check_rate(db, viewer.id, "ai_message", 10)
+        except ApiError as exc:
+            # SSE 已建立：限流用 error 事件表达，不逃出生成器
+            yield {
+                "type": "error",
+                "errorClass": "RATE_LIMITED",
+                "status": exc.status_code,
+                "message": exc.message,
+            }
+            return
 
         moment = utcnow()
         user_message = AiMessage(

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_user
-from app.core.responses import ok
+from app.core.responses import ApiError, ok
 from app.models import User
 from app.schemas.ai import CreateConversationRequest, SendMessageRequest
 from app.services import ai_service
@@ -85,13 +85,38 @@ def post_message_stream(
     ai_service._validate_stream_request(db, user, conversation_id, payload)
     events = ai_service.stream_message_events(db, user, conversation_id, payload, provider)
 
+    def sse_frame(event: dict) -> str:
+        return (
+            f"event: {event.get('type', 'message')}\ndata: "
+            f"{json.dumps(event, ensure_ascii=False, separators=(',', ':'))}\n\n"
+        )
+
     def generate():
-        for event in events:
-            if not isinstance(event, dict):
-                continue
-            event_type = event.get("type", "message")
-            # 紧凑 JSON，避免换行污染 SSE 帧
-            yield f"event: {event_type}\ndata: {json.dumps(event, ensure_ascii=False, separators=(',', ':'))}\n\n"
+        """SSE 响应一旦开始，所有异常都必须以 error 事件表达，不得逃出生成器。"""
+        try:
+            for event in events:
+                if not isinstance(event, dict):
+                    continue
+                yield sse_frame(event)
+        except ApiError as exc:
+            # 锁竞争(409)/限流(429)/权限变化等：保留状态码语义，文案由服务端定义
+            yield sse_frame(
+                {
+                    "type": "error",
+                    "errorClass": "API_ERROR",
+                    "status": exc.status_code,
+                    "message": exc.message,
+                }
+            )
+        except Exception:  # noqa: BLE001 - 不泄漏上游异常/密钥/正文
+            yield sse_frame(
+                {
+                    "type": "error",
+                    "errorClass": "UPSTREAM_ERROR",
+                    "status": 500,
+                    "message": "AI 服务调用失败",
+                }
+            )
 
     return StreamingResponse(
         generate(),
