@@ -84,6 +84,87 @@ function createOrder(order) {
   return error ? Promise.reject(new Error(error)) : request('/orders', 'POST', order);
 }
 
+// SSE 流式发消息：逐块解析 `event:` / `data:` 帧。
+// 直接返回 wx.request 的 RequestTask（可 abort），事件通过回调驱动 UI：
+//   onEvent({type, payload}) 每帧；onDone(payload) 完成；onError(message) 失败/断连。
+// 注意：enableChunked 需较新基础库；不受支持时 onChunkReceived 不触发，由 onDone/onError 收尾。
+function aiStreamMessage(conversationId, body, callbacks) {
+  const token = wx.getStorageSync('sessionToken');
+  const cb = callbacks || {};
+  if (!token) { if (cb.onError) cb.onError('请先登录后重试'); return null; }
+  const content = (body && body.content || '').trim();
+  if (!content) { if (cb.onError) cb.onError('消息不能为空'); return null; }
+
+  let byteBuffer = []; // 字节级累积，避免 UTF-8 多字节字符被 chunk 截断
+  let finished = false;
+  const task = wx.request({
+    url: config.baseUrl + '/ai/conversations/' + encodeURIComponent(conversationId) + '/messages/stream',
+    method: 'POST',
+    responseType: 'text',
+    enableChunked: true,
+    timeout: 60000,
+    header: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    data: {
+      content,
+      clientMessageId: body.clientMessageId || '',
+      useContext: !!body.useContext,
+    },
+    success(res) {
+      if (res.statusCode === 401 && config.mode === 'api') {
+        ['sessionToken', 'sessionRole', 'sessionUser'].forEach(key => wx.removeStorageSync(key));
+      }
+      if (!finished && res.statusCode >= 400) {
+        finished = true;
+        if (cb.onError) cb.onError((res.data && res.data.message) || '服务暂不可用');
+      }
+    },
+    fail(err) {
+      if (!finished) { finished = true; if (cb.onError) cb.onError((err && err.errMsg) || '网络连接失败'); }
+    },
+  });
+  if (typeof task.onChunkReceived === 'function') {
+    task.onChunkReceived((chunk) => {
+      const bytes = chunk && chunk.data;
+      if (bytes && typeof Uint8Array !== 'undefined' && bytes instanceof Uint8Array) {
+        for (let i = 0; i < bytes.length; i++) byteBuffer.push(bytes[i]);
+      } else if (bytes) {
+        byteBuffer = byteBuffer.concat(Array.prototype.slice.call(String(bytes)));
+      }
+      // 整段解码（UTF-8 多字节被 chunk 截断时 decodeURIComponent 会抛错，等下一块）
+      let text = '';
+      try { text = decodeURIComponent(escape(String.fromCharCode.apply(null, byteBuffer))); }
+      catch (e) { return; }
+      const frames = text.split('\n\n');
+      const remainder = frames.pop() || ''; // 最后一段可能不完整，留到下一块
+      // 用剩余段的字节数裁剪缓冲，避免重复消费
+      try {
+        const consumedChars = text.length - remainder.length;
+        const consumedBytes = unescape(encodeURIComponent(text.slice(0, consumedChars))).length;
+        byteBuffer = byteBuffer.slice(consumedBytes);
+      } catch (e) { byteBuffer = []; }
+      frames.forEach((frame) => {
+        if (!frame.trim()) return;
+        let type = 'message';
+        const dataLines = [];
+        frame.split(/\r?\n/).forEach((line) => {
+          if (line.indexOf('event:') === 0) type = line.slice(6).trim();
+          else if (line.indexOf('data:') === 0) dataLines.push(line.slice(5).trim());
+        });
+        if (!dataLines.length) return;
+        let payload = null;
+        try { payload = JSON.parse(dataLines.join('\n')); } catch (e) { return; }
+        if (typeof cb.onEvent === 'function') cb.onEvent({ type, payload });
+        if (type === 'done' && !finished) { finished = true; if (cb.onDone) cb.onDone(payload); }
+        else if (type === 'error' && !finished) {
+          finished = true;
+          if (cb.onError) cb.onError((payload && payload.message) || 'AI 服务调用失败');
+        }
+      });
+    });
+  }
+  return task;
+}
+
 module.exports = {
   request, uploadFile, validateOrder, createOrder,
   bootstrap: (code) => request('/auth/wechat', 'POST', { code }, true),
@@ -181,4 +262,15 @@ module.exports = {
   listChatMessages: (id) => request('/orders/' + encodeURIComponent(id) + '/chat'),
   sendChatMessage: (id, content, clientId) => request('/orders/' + encodeURIComponent(id) + '/chat', 'POST', { content, clientId }),
   agentReply: (messages) => request('/agent/reply', 'POST', { messages }),
+
+  // AI 服务端会话（M7.2.8-E）：会话 CRUD / 消息历史 / 上下文开关
+  aiConversations: (status = 'ACTIVE', limit = 50) => request('/ai/conversations', 'GET', status || limit ? { status, limit } : undefined),
+  aiCreateConversation: (patientId, title) => request('/ai/conversations', 'POST', { patientId, title }),
+  aiGetConversation: (id) => request('/ai/conversations/' + encodeURIComponent(id)),
+  aiMessages: (id, before, limit = 50) => request('/ai/conversations/' + encodeURIComponent(id) + '/messages', 'GET', before || limit ? { before, limit } : undefined),
+  aiSendMessage: (id, content, clientMessageId, useContext) => request('/ai/conversations/' + encodeURIComponent(id) + '/messages', 'POST', { content, clientMessageId, useContext: !!useContext }),
+  aiSetContext: (id, enabled) => request('/ai/conversations/' + encodeURIComponent(id) + '/context', 'PATCH', { enabled }),
+  aiArchiveConversation: (id) => request('/ai/conversations/' + encodeURIComponent(id) + '/archive', 'POST'),
+  aiDeleteConversation: (id) => request('/ai/conversations/' + encodeURIComponent(id), 'DELETE'),
+  aiStreamMessage,
 };

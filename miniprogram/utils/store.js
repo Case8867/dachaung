@@ -261,6 +261,25 @@ async function agentReply(messages) {
   return { reply: '您可以先选择所在城市，再选择医院、科室和医生；需要陪诊时，可在「找陪诊师」中发起预约。就诊时请携带身份证、医保卡和既往检查资料。', demo: true };
 }
 
+// AI 服务端会话（E 阶段）：demo 模式不提供服务端会话，统一拒绝并提示切换 API。
+function requireApi(feature) {
+  if (config.mode === 'api') return null;
+  return new Error(feature + '需要连接服务端，请在配置中切换为 API 模式');
+}
+function aiConversations(status, limit) { const e = requireApi('会话列表'); return e ? Promise.reject(e) : api.aiConversations(status, limit); }
+function aiCreateConversation(patientId, title) { const e = requireApi('新建会话'); return e ? Promise.reject(e) : api.aiCreateConversation(patientId, title); }
+function aiGetConversation(id) { const e = requireApi('会话详情'); return e ? Promise.reject(e) : api.aiGetConversation(id); }
+function aiMessages(id, before, limit) { const e = requireApi('历史消息'); return e ? Promise.reject(e) : api.aiMessages(id, before, limit); }
+function aiSendMessage(id, content, clientMessageId, useContext) { const e = requireApi('发送消息'); return e ? Promise.reject(e) : api.aiSendMessage(id, content, clientMessageId, useContext); }
+function aiStreamMessage(id, body, callbacks) {
+  const e = requireApi('流式回复');
+  if (e) { if (callbacks && callbacks.onError) callbacks.onError(e.message); return null; }
+  return api.aiStreamMessage(id, body, callbacks);
+}
+function aiSetContext(id, enabled) { const e = requireApi('健康上下文开关'); return e ? Promise.reject(e) : api.aiSetContext(id, enabled); }
+function aiArchiveConversation(id) { const e = requireApi('归档会话'); return e ? Promise.reject(e) : api.aiArchiveConversation(id); }
+function aiDeleteConversation(id) { const e = requireApi('删除会话'); return e ? Promise.reject(e) : api.aiDeleteConversation(id); }
+
 module.exports = {
   mode: config.mode,
   listOrders: () => config.mode === 'api' ? api.listOrders() : Promise.resolve(localData().orders.filter(visible).map(demoOrder)),
@@ -339,6 +358,8 @@ module.exports = {
   listGuides: (location) => config.mode === 'api' ? api.listGuides(location) : Promise.resolve(directory.guides.filter(g => directory.sameCity(g.city, location.city) && (!location.hospitalId || g.hospitalIds.includes(location.hospitalId)))),
   listConversations: async () => config.mode === 'api' ? api.listConversations() : localData().orders.filter(o => o.guideId && visible(o)).map(o => ({ id: o.id, title: role() === 'guide' ? o.patientName : o.guideName, subtitle: o.hospital, status: o.status })),
   listChatMessages, sendChatMessage, agentReply,
+  aiConversations, aiCreateConversation, aiGetConversation, aiMessages, aiSendMessage,
+  aiStreamMessage, aiSetContext, aiArchiveConversation, aiDeleteConversation,
   createOrder, acceptOrder, cancelOrder, addServiceEvent, createReminder, toggleReminder, addRecord, review,
   updateMeeting, confirmMeeting, getOrderContact,
 };
