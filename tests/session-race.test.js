@@ -49,10 +49,12 @@ test.describe('服务端会话请求竞态保护', () => {
   test.afterEach(() => { config.mode = prevMode; });
 
   test('恢复会话A尚未返回时新建会话B，A迟到结果不得覆盖B', async () => {
-    const aDeferred = deferred();
+    // 详情与消息各自独立挂起，真实模拟两条请求分别返回
+    const convDeferred = deferred();
+    const msgsDeferred = deferred();
     const store = {
-      aiGetConversation: () => aDeferred.promise,
-      aiMessages: () => aDeferred.promise,
+      aiGetConversation: () => convDeferred.promise,
+      aiMessages: () => msgsDeferred.promise,
       aiCreateConversation: async () => ({ id: 'conv-B' }),
       aiConversations: async () => [],
       aiStreamMessage: () => null,
@@ -62,7 +64,7 @@ test.describe('服务端会话请求竞态保护', () => {
     page.setData({ serverMode: true, busy: false });
     page.conversationId = 'conv-A-old';
 
-    // 1) 发起恢复 A（挂起）
+    // 1) 发起恢复 A（两条请求均挂起）
     const restorePromise = page.restoreServerConversation(
       { currentTarget: { dataset: { id: 'conv-A' } } }, true
     );
@@ -70,8 +72,9 @@ test.describe('服务端会话请求竞态保护', () => {
     await page.newConversation();
     assert.equal(page.conversationId, 'conv-B', '新建后应停留在 B');
 
-    // 3) A 的详情/消息请求此刻才返回
-    aDeferred.resolve({ contextEnabled: true }, [{ id: 'm1', role: 'user', content: 'A的旧消息' }]);
+    // 3) A 的详情、消息请求先后迟到返回（携带真实的旧消息）
+    convDeferred.resolve({ contextEnabled: true });
+    msgsDeferred.resolve([{ id: 'm1', role: 'user', content: 'A的旧消息' }]);
     await restorePromise;
 
     // 4) 断言：界面仍在 B，未被 A 覆盖
@@ -104,5 +107,42 @@ test.describe('服务端会话请求竞态保护', () => {
     oldListDeferred.resolve([{ id: 'old-account-conv' }]);
     await firstReload;
     assert.deepEqual(page.data.history, [{ id: 'new-account-conv' }], '旧账号列表不得覆盖新账号');
+  });
+
+  test('账号A新建会话请求挂起时切到B，A迟到结果不得污染B的当前会话', async () => {
+    const createDeferred = deferred();
+    let createCall = 0;
+    const store = {
+      // A 的首次创建挂起；account switch 后 onShow 可能触发第二次创建，立即返回 B 的会话
+      aiCreateConversation: () => {
+        createCall += 1;
+        return createCall === 1 ? createDeferred.promise : Promise.resolve({ id: 'conv-B' });
+      },
+      aiConversations: async () => [],
+      aiGetConversation: async () => ({ contextEnabled: false }),
+      aiMessages: async () => [],
+      aiStreamMessage: () => null,
+    };
+    const page = mountMessages(store);
+    page.session = 'token-account-1'; page.role = 'user'; page.unloaded = false;
+    page.setData({ serverMode: true, busy: false });
+    page.conversationId = 'conv-A-old';
+
+    // 1) 账号 A 发起新建会话（挂起）
+    const createPromise = page.newConversation();
+    // 2) 期间切换到账号 B（onShow 递增代次并重建当前会话）
+    storage.set('sessionToken', 'token-account-2');
+    await page.onShow();
+    const bActiveKey = 'ai-active-conversation-' + 'token-account-2'.slice(-12);
+    // onShow 在无 active/history 时会新建 B 的会话
+    assert.equal(page.conversationId, 'conv-B', '切换后应停留在 B 新建的会话');
+
+    // 3) A 的创建请求此刻才返回，携带 A 的会话 ID
+    createDeferred.resolve({ id: 'conv-A-late' });
+    await createPromise;
+
+    // 4) 断言：A 迟到的会话 ID 不得污染 B 的 conversationId 与 active key
+    assert.equal(page.conversationId, 'conv-B', 'A 迟到的创建结果不得覆盖 B 的当前会话');
+    assert.equal(storage.get(bActiveKey), 'conv-B', 'A 迟到的创建结果不得写入 B 的 active key');
   });
 });
