@@ -32,7 +32,12 @@ Page({
 
   async onShow() {
     const current = session(), changed = this.session !== current;
-    if (changed) this.requestGeneration = (this.requestGeneration || 0) + 1;
+    if (changed) {
+      // 账号切换：作废旧会话恢复、会话列表、发送请求三类异步结果，防止旧账号数据覆盖新账号
+      this.requestGeneration = (this.requestGeneration || 0) + 1;
+      this.conversationRequestGen = (this.conversationRequestGen || 0) + 1;
+      this.listRequestGen = (this.listRequestGen || 0) + 1;
+    }
     this.session = current; this.role = ui.role(); this.unloaded = false;
     if (this.data.serverMode) {
       await this.reloadConversations();
@@ -81,11 +86,17 @@ Page({
 
   // ---------- 服务端会话（E-1/E-2/E-3）----------
   async reloadConversations() {
+    const listGen = (this.listRequestGen = (this.listRequestGen || 0) + 1);
     try {
       const list = await store.aiConversations('ACTIVE', 50);
-      if (!this.unloaded) this.setData({ history: Array.isArray(list) ? list : [] });
+      // 代次/账号/生命周期三重校验：过期列表不得覆盖当前账号的会话列表
+      if (this.listRequestGen === listGen && !this.unloaded && this.session === session()) {
+        this.setData({ history: Array.isArray(list) ? list : [] });
+      }
     } catch (error) {
-      if (!this.unloaded) this.setData({ error: error.message || '会话列表加载失败' });
+      if (this.listRequestGen === listGen && !this.unloaded && this.session === session()) {
+        this.setData({ error: error.message || '会话列表加载失败' });
+      }
     }
   },
 
@@ -100,13 +111,14 @@ Page({
     const id = e && e.currentTarget && e.currentTarget.dataset.id;
     if (!id || this.data.busy) return;
     const requestGen = (this.conversationRequestGen = (this.conversationRequestGen || 0) + 1);
+    const account = this.session;
     try {
       const [conv, page] = await Promise.all([
         store.aiGetConversation(id),
         store.aiMessages(id, '', 50),
       ]);
-      // 代次保护：期间用户又切换/新建了会话，丢弃本次过期结果
-      if (this.conversationRequestGen !== requestGen || this.unloaded) return;
+      // 三重校验：代次（期间切换/新建会话）、账号身份（期间换账号）、页面生命周期
+      if (this.conversationRequestGen !== requestGen || this.unloaded || this.session !== account || session() !== account) return;
       const rows = Array.isArray(page) ? page : (page.items || page.messages || []);
       const messages = rows.map(m => ({ id: m.id, role: m.role, content: m.content, status: m.status, errorClass: m.errorClass, usedContext: m.usedContext }));
       this.conversationId = id;
@@ -117,7 +129,7 @@ Page({
       });
       if (!silent) wx.showToast({ title: '已切换会话', icon: 'none' });
     } catch (error) {
-      if (this.conversationRequestGen === requestGen && !silent && !this.unloaded) {
+      if (this.conversationRequestGen === requestGen && !silent && !this.unloaded && this.session === account) {
         this.setData({ error: error.message || '会话加载失败' });
       }
     }
@@ -125,6 +137,8 @@ Page({
 
   async newConversation() {
     if (this.data.busy) return ui.notify(new Error('请等待本次回复完成'));
+    // 新建会话即作废正在进行的会话恢复请求：否则 A 的异步结果会在 B 建立后覆盖界面
+    this.conversationRequestGen = (this.conversationRequestGen || 0) + 1;
     if (!this.data.serverMode) {
       this.saveDemoConversation(this.data.messages);
       this.conversationId = localConversationId();
