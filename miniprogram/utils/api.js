@@ -84,10 +84,44 @@ function createOrder(order) {
   return error ? Promise.reject(new Error(error)) : request('/orders', 'POST', order);
 }
 
+// 纯函数：从字节数组中提取完整 SSE 事件。
+// 入参 bytes：Uint8Array 或普通字节数组（累积后的完整缓冲）。
+// 返回 { events:[{type,payload}], remainder:number[] }：remainder 为未构成完整帧的尾部字节，
+// 调用方应保留到下一块继续累积。
+// 设计为纯函数以便 Node 单测直接验证（含 ArrayBuffer 输入与 UTF-8 跨块）。
+function parseSseFrames(bytes) {
+  const out = { events: [], remainder: [] };
+  if (!bytes) return out;
+  const arr = Array.isArray(bytes) ? bytes : Array.from(bytes);
+  let text = '';
+  try { text = decodeURIComponent(escape(String.fromCharCode.apply(null, arr))); }
+  catch (e) { out.remainder = arr.slice(); return out; } // UTF-8 不完整，等下一块
+  const frames = text.split('\n\n');
+  const remainderText = frames.pop() || '';
+  const consumedChars = text.length - remainderText.length;
+  try {
+    const consumedBytes = unescape(encodeURIComponent(text.slice(0, consumedChars))).length;
+    out.remainder = arr.slice(consumedBytes);
+  } catch (e) { out.remainder = []; }
+  frames.forEach((frame) => {
+    if (!frame.trim()) return;
+    let type = 'message';
+    const dataLines = [];
+    frame.split(/\r?\n/).forEach((line) => {
+      if (line.indexOf('event:') === 0) type = line.slice(6).trim();
+      else if (line.indexOf('data:') === 0) dataLines.push(line.slice(5).trim());
+    });
+    if (!dataLines.length) return;
+    try { out.events.push({ type, payload: JSON.parse(dataLines.join('\n')) }); } catch (e) { /* 忽略坏帧 */ }
+  });
+  return out;
+}
+
 // SSE 流式发消息：逐块解析 `event:` / `data:` 帧。
 // 直接返回 wx.request 的 RequestTask（可 abort），事件通过回调驱动 UI：
 //   onEvent({type, payload}) 每帧；onDone(payload) 完成；onError(message) 失败/断连。
-// 注意：enableChunked 需较新基础库；不受支持时 onChunkReceived 不触发，由 onDone/onError 收尾。
+// 注意：enableChunked 需较新基础库；不受支持时 onChunkReceived 不触发，
+//       由 success 里的降级逻辑按"不支持流式"收尾。
 function aiStreamMessage(conversationId, body, callbacks) {
   const token = wx.getStorageSync('sessionToken');
   const cb = callbacks || {};
@@ -97,6 +131,8 @@ function aiStreamMessage(conversationId, body, callbacks) {
 
   let byteBuffer = []; // 字节级累积，避免 UTF-8 多字节字符被 chunk 截断
   let finished = false;
+  let gotDone = false;   // 收到 done 事件才算成功结束
+  let gotError = false;  // 收到 error 事件
   const task = wx.request({
     url: config.baseUrl + '/ai/conversations/' + encodeURIComponent(conversationId) + '/messages/stream',
     method: 'POST',
@@ -113,9 +149,21 @@ function aiStreamMessage(conversationId, body, callbacks) {
       if (res.statusCode === 401 && config.mode === 'api') {
         ['sessionToken', 'sessionRole', 'sessionUser'].forEach(key => wx.removeStorageSync(key));
       }
-      if (!finished && res.statusCode >= 400) {
+      if (finished) return;
+      if (res.statusCode >= 400) {
         finished = true;
         if (cb.onError) cb.onError((res.data && res.data.message) || '服务暂不可用');
+        return;
+      }
+      // HTTP 200 正常返回：若分块已完整收到 done，无需处理；否则是不支持分块或响应不完整
+      if (gotDone) return;
+      finished = true;
+      if (typeof task.onChunkReceived !== 'function') {
+        // 环境不支持 enableChunked：给出可操作的降级提示
+        if (cb.onError) cb.onError('当前微信版本不支持流式回复，请升级微信后重试');
+      } else {
+        // 流已结束但未收到 done：按不完整响应处理，避免页面卡在 busy
+        if (cb.onError) cb.onError('回复中断，请重试');
       }
     },
     fail(err) {
@@ -124,39 +172,25 @@ function aiStreamMessage(conversationId, body, callbacks) {
   });
   if (typeof task.onChunkReceived === 'function') {
     task.onChunkReceived((chunk) => {
-      const bytes = chunk && chunk.data;
-      if (bytes && typeof Uint8Array !== 'undefined' && bytes instanceof Uint8Array) {
-        for (let i = 0; i < bytes.length; i++) byteBuffer.push(bytes[i]);
-      } else if (bytes) {
-        byteBuffer = byteBuffer.concat(Array.prototype.slice.call(String(bytes)));
+      // P1-1：chunk.data 可能是 ArrayBuffer，必须显式转 Uint8Array，不能直接 String()
+      const data = chunk && chunk.data;
+      if (data) {
+        if (typeof ArrayBuffer !== 'undefined' && data instanceof ArrayBuffer) {
+          const u8 = new Uint8Array(data);
+          for (let i = 0; i < u8.length; i++) byteBuffer.push(u8[i]);
+        } else if (typeof Uint8Array !== 'undefined' && data instanceof Uint8Array) {
+          for (let i = 0; i < data.length; i++) byteBuffer.push(data[i]);
+        } else if (typeof data === 'string') {
+          byteBuffer = byteBuffer.concat(Array.prototype.slice.call(data));
+        } else return; // 无法识别的类型，忽略
       }
-      // 整段解码（UTF-8 多字节被 chunk 截断时 decodeURIComponent 会抛错，等下一块）
-      let text = '';
-      try { text = decodeURIComponent(escape(String.fromCharCode.apply(null, byteBuffer))); }
-      catch (e) { return; }
-      const frames = text.split('\n\n');
-      const remainder = frames.pop() || ''; // 最后一段可能不完整，留到下一块
-      // 用剩余段的字节数裁剪缓冲，避免重复消费
-      try {
-        const consumedChars = text.length - remainder.length;
-        const consumedBytes = unescape(encodeURIComponent(text.slice(0, consumedChars))).length;
-        byteBuffer = byteBuffer.slice(consumedBytes);
-      } catch (e) { byteBuffer = []; }
-      frames.forEach((frame) => {
-        if (!frame.trim()) return;
-        let type = 'message';
-        const dataLines = [];
-        frame.split(/\r?\n/).forEach((line) => {
-          if (line.indexOf('event:') === 0) type = line.slice(6).trim();
-          else if (line.indexOf('data:') === 0) dataLines.push(line.slice(5).trim());
-        });
-        if (!dataLines.length) return;
-        let payload = null;
-        try { payload = JSON.parse(dataLines.join('\n')); } catch (e) { return; }
+      const parsed = parseSseFrames(byteBuffer);
+      byteBuffer = parsed.remainder;
+      parsed.events.forEach(({ type, payload }) => {
         if (typeof cb.onEvent === 'function') cb.onEvent({ type, payload });
-        if (type === 'done' && !finished) { finished = true; if (cb.onDone) cb.onDone(payload); }
+        if (type === 'done' && !finished) { finished = true; gotDone = true; if (cb.onDone) cb.onDone(payload); }
         else if (type === 'error' && !finished) {
-          finished = true;
+          finished = true; gotError = true;
           if (cb.onError) cb.onError((payload && payload.message) || 'AI 服务调用失败');
         }
       });
@@ -166,7 +200,7 @@ function aiStreamMessage(conversationId, body, callbacks) {
 }
 
 module.exports = {
-  request, uploadFile, validateOrder, createOrder,
+  request, uploadFile, validateOrder, createOrder, parseSseFrames,
   bootstrap: (code) => request('/auth/wechat', 'POST', { code }, true),
   sendAuthCode: (data) => request('/auth/sms-code', 'POST', data, true),
   loginAccount: (data) => request('/auth/login', 'POST', data, true),
