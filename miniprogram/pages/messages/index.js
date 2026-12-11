@@ -129,7 +129,8 @@ Page({
       });
       if (!silent) wx.showToast({ title: '已切换会话', icon: 'none' });
     } catch (error) {
-      if (this.conversationRequestGen === requestGen && !silent && !this.unloaded && this.session === account) {
+      // 异常路径与成功路径保持一致的身份校验：token 已变（即使 onShow 未执行）也不写旧账号提示
+      if (this.conversationRequestGen === requestGen && !silent && !this.unloaded && this.session === account && session() === account) {
         this.setData({ error: error.message || '会话加载失败' });
       }
     }
@@ -149,15 +150,23 @@ Page({
       return;
     }
     this.abortStream();
+    const createGen = this.conversationRequestGen;
+    const account = this.session;
     try {
       const conv = await store.aiCreateConversation('', '');
+      // 创建请求返回后同样校验：期间换账号/再次新建/页面卸载，均不得写入旧结果
+      if (this.conversationRequestGen !== createGen || this.unloaded || this.session !== account || session() !== account) return;
       this.conversationId = conv.id;
       wx.setStorageSync(activeKey(), conv.id);
       await this.reloadConversations();
-      if (!this.unloaded) this.setData({ messages: [], draft: '', error: '', showHistory: false, scrollTarget: '', contextEnabled: false });
-      this.saveDraft();
+      if (!this.unloaded && this.conversationRequestGen === createGen) {
+        this.setData({ messages: [], draft: '', error: '', showHistory: false, scrollTarget: '', contextEnabled: false });
+        this.saveDraft();
+      }
     } catch (error) {
-      if (!this.unloaded) this.setData({ error: error.message || '新建会话失败' });
+      if (this.conversationRequestGen === createGen && !this.unloaded && this.session === account && session() === account) {
+        this.setData({ error: error.message || '新建会话失败' });
+      }
     }
   },
 
