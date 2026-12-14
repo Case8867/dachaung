@@ -1,0 +1,63 @@
+<view class="page theme-hospitals picker-page">
+  <view class="search-row">
+    <view class="search-box">
+      <ui-icon name="search" tone="muted" size="{{19}}"/>
+      <input class="search-input" value="{{keyword}}" placeholder="搜索医院名称、院区或地址" confirm-type="search" bindinput="inputKeyword" bindconfirm="confirmSearch"/>
+      <ui-icon wx:if="{{keyword}}" name="x-circle" tone="muted" size="{{18}}" bindtap="clearKeyword"/>
+    </view>
+    <button class="locate-button" bindtap="locate" loading="{{locating}}" disabled="{{locating}}">
+      <ui-icon name="map-pin" tone="green" size="{{18}}"/>
+      <text>定位</text>
+    </button>
+  </view>
+
+  <view class="current-location">
+    <view class="location-copy">
+      <ui-icon name="map-pin" tone="green" size="{{17}}"/>
+      <view class="location-text">
+        <text class="location-title">{{cityLabel}}</text>
+        <text class="location-sub">{{locationText}}</text>
+      </view>
+    </view>
+    <text class="refresh-location" bindtap="locate">重新定位</text>
+  </view>
+
+  <view class="section-heading">
+    <text>{{hasLocation?'附近医院及院区':'医院及院区'}}</text>
+    <text class="sort-label">{{hasLocation?'按距离排序':'按名称排序'}}</text>
+  </view>
+
+  <view wx:if="{{hint}}" class="hint compact-hint">{{hint}}</view>
+  <view wx:if="{{loading}}" class="empty">正在查找医院及院区…</view>
+  <view wx:elif="{{error}}" class="empty">
+    <view class="state-title">暂时无法加载医院目录</view>
+    <view class="muted">{{error}}</view>
+    <button class="btn secondary retry-button" bindtap="confirmSearch">重新加载</button>
+  </view>
+  <view wx:elif="{{!hospitals.length}}" class="empty">
+    <ui-icon name="hospital" tone="muted" size="{{34}}"/>
+    <view class="state-title">没有找到匹配的医院院区</view>
+    <view class="muted">试试医院简称、院区名称或所在街道</view>
+  </view>
+  <block wx:else>
+    <view wx:for="{{hospitals}}" wx:key="branchId" class="branch-card" bindtap="choose" data-branch-id="{{item.branchId}}">
+      <view class="branch-icon"><ui-icon name="hospital" tone="green" size="{{25}}"/></view>
+      <view class="branch-main">
+        <view class="hospital-name">{{item.hospitalName}}</view>
+        <view class="branch-name">{{item.branchName}}</view>
+        <view class="branch-address">{{item.address||item.district||item.city}}</view>
+      </view>
+      <view class="branch-meta">
+        <text wx:if="{{item.distanceText}}" class="distance">{{item.distanceText}}</text>
+        <text wx:else class="distance-unavailable">距离未知</text>
+        <ui-icon name="chevron-right" tone="muted" size="{{18}}"/>
+      </view>
+    </view>
+  </block>
+
+  <button class="map-mode-button" bindtap="openMap">
+    <ui-icon name="map" tone="green" size="{{20}}"/>
+    <text>地图模式查看</text>
+    <ui-icon name="arrow-right" tone="green" size="{{18}}"/>
+  </button>
+</view>

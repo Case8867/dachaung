@@ -1,5 +1,5 @@
 const options = [
-  { id: 'outpatient_lobby', label: '门诊大厅' },
+  { id: 'outpatient_lobby', label: '门诊楼入口' },
   { id: 'main_entrance', label: '医院正门' },
   { id: 'custom', label: '其他地点' },
 ];

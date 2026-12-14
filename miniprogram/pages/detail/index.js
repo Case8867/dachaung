@@ -18,6 +18,7 @@ Page({
       const meetingStatus = !order.meeting ? '尚未约定见面地点' : agreed ? '双方已确认' : order.statusCode === 'WAIT_PROVIDER' ? '等待接单后双方确认' : !active && order.statusCode !== 'WAIT_PAYMENT' ? '未完成双方确认' : confirmedBy.includes(ui.role()) ? '等待对方确认' : '请核对并确认地点';
       const view = presentation.order(order);
       return { ...view,
+        hospitalBranchName: order.hospitalBranchName || (order.hospitalLocation && order.hospitalLocation.branchName) || '',
         serviceItemsText: (order.serviceItems || []).join('、'),
         meetingText: meeting.summary(order.meeting), meetingStatus, meetingAgreed: agreed,
         contactName: guide ? order.customerName || '下单客户' : order.guideName || '等待平台匹配',

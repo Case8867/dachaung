@@ -16,6 +16,7 @@ from app.migrations import (  # noqa: F401
     v0013_consistency_fixes,
     v0014_aftersale_recovery,
     v0015_ai_conversations,
+    v0016_order_branch_name,
 )
 
 __all__ = [
@@ -34,4 +35,5 @@ __all__ = [
     "v0013_consistency_fixes",
     "v0014_aftersale_recovery",
     "v0015_ai_conversations",
+    "v0016_order_branch_name",
 ]

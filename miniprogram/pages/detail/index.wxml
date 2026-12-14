@@ -5,7 +5,7 @@
   <block wx:else>
     <view class="detail-status"><ui-icon name="{{order.statusCode==='COMPLETED'?'circle-check':order.statusCode==='CANCELLED'?'circle-alert':'calendar-days'}}" tone="green" size="{{24}}"/><text>{{order.statusLabel}}</text></view>
     <view wx:if="{{order.statusCode==='WAIT_PAYMENT'&&order.canPay}}" class="pay-banner"><view class="grow"><view class="pay-title">待支付 ¥{{order.amountText}}</view><view class="muted small">请在 {{order.payDeadlineText}} 前完成支付，超时订单将自动关闭</view></view><button class="btn pay-button" bindtap="pay" disabled="{{busy}}">去支付</button></view>
-    <view class="detail-visit"><view class="title">{{order.hospital}}</view><view class="muted">{{order.department}}</view><view class="detail-date"><text>{{order.fullDate}}</text><text class="time">{{order.timeText}}</text></view></view>
+    <view class="detail-visit"><view class="title">{{order.hospital}}</view><view wx:if="{{order.hospitalBranchName}}" class="muted">{{order.hospitalBranchName}}</view><view class="muted">{{order.department}}</view><view class="detail-date"><text>{{order.fullDate}}</text><text class="time">{{order.timeText}}</text></view></view>
     <view wx:if="{{order.hospitalLocation}}" class="section order-map-section">
       <view class="section-title">医院位置</view>
       <map class="order-map" latitude="{{order.hospitalLocation.latitude}}" longitude="{{order.hospitalLocation.longitude}}" scale="15" markers="{{orderMapMarkers}}" enable-zoom="{{true}}" enable-scroll="{{true}}"></map>

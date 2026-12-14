@@ -103,6 +103,8 @@ def serialize_order(order: Order, viewer: User, db: Session) -> dict:
         "patientName": order.patient_name,
         "hospitalId": order.hospital_id,
         "hospital": order.hospital,
+        "hospitalBranchId": order.hospital_branch_id,
+        "hospitalBranchName": order.hospital_branch_name,
         "city": order.city,
         "department": order.department,
         "doctorId": order.doctor_id,
@@ -121,6 +123,7 @@ def serialize_order(order: Order, viewer: User, db: Session) -> dict:
                 "longitude": order.hospital_longitude,
                 "coordinateSystem": order.hospital_coordinate_system,
                 "branchId": order.hospital_branch_id,
+                "branchName": order.hospital_branch_name,
             }
             if order.hospital_latitude is not None
             and order.hospital_longitude is not None
@@ -189,6 +192,8 @@ def serialize_public_order(order: Order, db: Session) -> dict:
         "id": order.id,
         "hospitalId": order.hospital_id,
         "hospital": order.hospital,
+        "hospitalBranchId": order.hospital_branch_id,
+        "hospitalBranchName": order.hospital_branch_name,
         "city": order.city,
         "department": order.department,
         "visitAt": beijing_string(order.visit_at),

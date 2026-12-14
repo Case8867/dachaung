@@ -1,0 +1,7 @@
+{
+  "navigationBarTitleText": "选择医院及院区",
+  "navigationBarBackgroundColor": "#f2f7f7",
+  "usingComponents": {
+    "ui-icon": "/components/ui-icon/index"
+  }
+}

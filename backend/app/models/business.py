@@ -109,6 +109,7 @@ class Order(Base):
     hospital_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     hospital_coordinate_system: Mapped[str] = mapped_column(String(16), default="")
     hospital_branch_id: Mapped[str] = mapped_column(String(48), default="")
+    hospital_branch_name: Mapped[str] = mapped_column(String(64), default="")
     # 历史列：M2 起金额以 amount_cents 为准，这里仅保留旧数据的元值
     budget_min: Mapped[int] = mapped_column(Integer, default=0)
     budget_max: Mapped[int] = mapped_column(Integer, default=0)

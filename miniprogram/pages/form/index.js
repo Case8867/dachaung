@@ -26,14 +26,15 @@ Page({
     registrationStatus: 'NOT_STARTED', registrationLabel: REGISTRATION_OPTIONS[0].label,
     selectedPackageId: '', packageName: '', amountText: '', packageContent: [],
     adviceOpen: false, adviceBusy: false, symptomText: '', departmentAdvice: '', adviceError: '',
-    meetingText: '尚未约定',
+    meetingText: '门诊楼入口',
     order: {
       patientId: '', patientName: '', packageId: '', packageName: '', amountCents: 0,
-      hospitalId: '', hospital: '', department: '', doctorId: '', doctorName: '',
+      hospitalId: '', hospital: '', hospitalBranchId: '', hospitalBranchName: '',
+      department: '', doctorId: '', doctorName: '',
       guideId: '', guideName: '', visitAt: '', expectedMeetTime: '', departureAddress: '',
       registrationStatus: 'NOT_STARTED', patientNeeds: '', notes: '', serviceItems: [],
       providerPickMode: 'platform', summaryShareConsent: false, providerUploadConsent: false,
-      medicationPickupConsent: false, meeting: { type: '', detail: '' },
+      medicationPickupConsent: false, meeting: { type: 'outpatient_lobby', detail: '' },
     },
   },
   onLoad(options) {
@@ -65,7 +66,7 @@ Page({
       const guide = guides.find(g => g.id === initial.guideId);
       if (guide) this.guide({ detail: { item: guide } });
       const hospital = hospitals.find(h => h.id === initial.hospitalId);
-      if (hospital) await this.hospital({ detail: { item: hospital } });
+      if (hospital) await this.hospital({ detail: { item: { ...hospital, branchId: initial.branchId || hospital.branchId || '', branchName: initial.branchName || hospital.branchName || '' } } });
       const doctor = this.data.doctors.find(d => d.id === initial.doctorId);
       if (doctor) this.doctor({ detail: { item: doctor } });
       if (this.refreshGeneration === generation) this.initial = null;
@@ -121,27 +122,40 @@ Page({
   async hospital(e) {
     const h = e.detail.item;
     const keepGuide = this.data.order.guideId;
+    const hospitalId = h.hospitalId || h.id;
+    const branchId = h.branchId || h.hospitalBranchId || '';
     this.invalidateAdvice();
     this.setData({
-      'order.hospitalId': h.id, 'order.hospital': h.name, 'order.department': '',
-      'order.doctorId': '', 'order.doctorName': '', 'order.guideId': '', 'order.guideName': '',
-      'order.meeting': { type: '', detail: '' }, meetingText: '尚未约定',
+      'order.hospitalId': hospitalId, 'order.hospital': h.hospitalName || h.name,
+      'order.hospitalBranchId': branchId, 'order.hospitalBranchName': h.branchName || '',
+      'order.department': '', 'order.doctorId': '', 'order.doctorName': '',
+      'order.guideId': '', 'order.guideName': '',
+      'order.meeting': { type: 'outpatient_lobby', detail: '' }, meetingText: '门诊楼入口',
       adviceOpen: false, symptomText: '', departmentAdvice: '', adviceError: '',
       doctors: [], departments: [], doctorLoading: true,
     });
-    const key = h.id;
+    const key = hospitalId + '|' + branchId;
     try {
-      const [doctors, guides] = await Promise.all([store.listDoctors(h.id), store.listGuides({ ...location.get(), hospitalId: h.id })]);
-      if (this.data.order.hospitalId !== key) return;
+      const [doctors, guides, branchDepartments] = await Promise.all([
+        store.listDoctors(hospitalId),
+        store.listGuides({ ...location.get(), hospitalId }),
+        branchId ? store.listBranchDepartments(branchId) : Promise.resolve([]),
+      ]);
+      if (this.data.order.hospitalId + '|' + this.data.order.hospitalBranchId !== key) return;
       this.allDoctors = doctors;
-      const names = Array.from(new Set([...(h.departments || []), ...doctors.map(d => d.department)]));
+      const names = branchId
+        ? branchDepartments.map(item => item.name)
+        : Array.from(new Set([...(h.departments || []), ...doctors.map(d => d.department)]));
       const initialGuide = guides.find(g => g.id === ((this.initial || {}).guideId || keepGuide));
       const initialDoctor = this.initial && doctors.find(d => d.id === this.initial.doctorId);
-      this.setData({ departments: names.map(name => ({ id: name, label: name })), guides: [{ id: '', label: '平台帮我找陪诊师' }, ...choices(guides)] });
+      this.setData({
+        departments: names.map(name => ({ id: name, label: name })),
+        guides: [{ id: '', label: '平台帮我找陪诊师' }, ...choices(guides)],
+      });
       if (initialGuide) this.guide({ detail: { item: initialGuide } });
-      if (initialDoctor) this.department({ detail: { item: { id: initialDoctor.department } } });
+      if (initialDoctor && names.includes(initialDoctor.department)) this.department({ detail: { item: { id: initialDoctor.department } } });
     } catch (error) { ui.notify(error); }
-    finally { if (this.data.order.hospitalId === key) this.setData({ doctorLoading: false }); }
+    finally { if (this.data.order.hospitalId + '|' + this.data.order.hospitalBranchId === key) this.setData({ doctorLoading: false }); }
   },
   department(e) {
     const name = e.detail.item.id;
@@ -208,27 +222,36 @@ Page({
   },
   previous() { this.setData({ step: Math.max(this.data.step - 1, 1) }); },
   changeCity() { this.returningFromCity = true; ui.open('/pages/location/index'); },
-  openMap() { ui.open('/pages/hospital-map/index'); },
-  applyMapSelection() {
-    const picked = wx.getStorageSync('mapSelectedHospital');
-    if (!picked || !picked.id) return;
-    wx.removeStorageSync('mapSelectedHospital');
-    const item = { id: picked.id, name: picked.name, city: picked.city, address: picked.address, departments: picked.departments || [] };
+  openHospitalPicker() { ui.open('/pages/hospital-picker/index'); },
+  applySelectedHospital(storageKey) {
+    const picked = wx.getStorageSync(storageKey);
+    if (!picked || !(picked.hospitalId || picked.id) || !picked.branchId) return;
+    wx.removeStorageSync(storageKey);
     this.invalidateAdvice();
     this.setData({ step: 2 });
-    this.hospital({ detail: { item } });
+    this.hospital({ detail: { item: {
+      id: picked.hospitalId || picked.id,
+      name: picked.hospitalName || picked.name,
+      city: picked.city || location.get().city,
+      address: picked.address || '',
+      branchId: picked.branchId,
+      branchName: picked.branchName || '',
+    } } });
   },
+  applyMapSelection() { this.applySelectedHospital('mapSelectedHospital'); },
+  applyHospitalPickerSelection() { this.applySelectedHospital('hospitalPickerSelected'); },
   onShow() {
     this.hidden = false;
     this.applyMapSelection();
+    this.applyHospitalPickerSelection();
     if (this.returningFromFamily) { this.returningFromFamily = false; this.refresh(); }
     if (this.returningFromCity) {
       this.returningFromCity = false;
       this.invalidateAdvice();
       this.setData({
-        'order.hospitalId': '', 'order.hospital': '', 'order.department': '', 'order.doctorId': '',
+        'order.hospitalId': '', 'order.hospital': '', 'order.hospitalBranchId': '', 'order.hospitalBranchName': '', 'order.department': '', 'order.doctorId': '',
         'order.doctorName': '', 'order.guideId': '', 'order.guideName': '',
-        'order.meeting': { type: '', detail: '' }, meetingText: '尚未约定',
+        'order.meeting': { type: 'outpatient_lobby', detail: '' }, meetingText: '门诊楼入口',
         adviceOpen: false, symptomText: '', departmentAdvice: '', adviceError: '', departments: [], doctors: [],
       });
       this.refresh();

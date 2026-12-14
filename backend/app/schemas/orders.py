@@ -19,6 +19,7 @@ class CreateOrderRequest(CamelModel):
     patient_id: str = Field(alias="patientId", min_length=1, max_length=48)
     package_id: str = Field(alias="packageId", min_length=1, max_length=48)
     hospital_id: str = Field(alias="hospitalId", default="", max_length=48)
+    hospital_branch_id: str = Field(alias="hospitalBranchId", default="", max_length=48)
     hospital: str = Field(default="", max_length=128)
     department: str = Field(min_length=1, max_length=64)
     doctor_id: str = Field(alias="doctorId", default="", max_length=48)
@@ -91,3 +92,4 @@ class ChangeHospitalRequest(CamelModel):
 
 class FamilyPaymentRequestInput(CamelModel):
     payer_user_id: str = Field(alias="payerUserId", min_length=1, max_length=48)
+
