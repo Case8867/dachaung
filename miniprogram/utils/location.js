@@ -1,7 +1,7 @@
 const config = require('../config');
 const api = require('./api');
 const directory = require('./directory');
-function get() { return wx.getStorageSync('serviceLocation') || { city: '北京市', source: config.mode === 'demo' ? 'demo' : 'manual', label: '北京市' }; }
+function get() { return wx.getStorageSync('serviceLocation') || { city: '宜昌市', source: config.mode === 'demo' ? 'demo' : 'manual', label: '宜昌市' }; }
 function save(value) { wx.setStorageSync('serviceLocation', value); return value; }
 function chooseRegion(region) {
   const city = ['北京市', '上海市', '天津市', '重庆市'].includes(region[0]) ? region[0] : region[1];

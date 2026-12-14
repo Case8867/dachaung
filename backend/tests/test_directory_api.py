@@ -147,3 +147,37 @@ def test_hospital_recommendations_prefer_nearer_branch(client: TestClient, token
         headers=auth(token),
     ).json()["data"]
     assert len(limited) == 1
+
+
+
+def test_hospital_branch_picker_searches_hospital_branch_and_address(client: TestClient, token: str):
+    response = client.get(
+        "/api/v1/directory/hospital-branches",
+        params={"city": "北京市"},
+        headers=auth(token),
+    )
+    assert response.status_code == 200, response.text
+    rows = response.json()["data"]
+    assert rows
+    assert all(row.get("branchId") and row.get("branchName") for row in rows)
+
+    by_hospital = client.get(
+        "/api/v1/directory/hospital-branches",
+        params={"city": "北京市", "q": "协和"},
+        headers=auth(token),
+    ).json()["data"]
+    assert any(row["hospitalName"] == "北京协和医院" for row in by_hospital)
+
+    by_branch = client.get(
+        "/api/v1/directory/hospital-branches",
+        params={"city": "北京市", "q": "本部"},
+        headers=auth(token),
+    ).json()["data"]
+    assert any(row["hospitalName"] == "北京协和医院" for row in by_branch)
+
+    by_address = client.get(
+        "/api/v1/directory/hospital-branches",
+        params={"city": "北京市", "q": "帅府园"},
+        headers=auth(token),
+    ).json()["data"]
+    assert any(row["hospitalName"] == "北京协和医院" for row in by_address)

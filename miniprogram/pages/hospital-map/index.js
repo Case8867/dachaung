@@ -13,7 +13,10 @@ Page({
     const area = location.get() || {};
     const center = area.latitude && area.longitude ? { latitude: area.latitude, longitude: area.longitude } : DEFAULT_CENTER;
     this.setData({ latitude: center.latitude, longitude: center.longitude, cityLabel: area.label || area.city || '' });
-    this.loader = mapUtil.createMapLoader(params => store.mapHospitals(params), { delay: 400 });
+    this.loader = mapUtil.createMapLoader(params => store.mapHospitals({
+      ...params,
+      ...(this.origin ? { latitude: this.origin.latitude, longitude: this.origin.longitude } : {}),
+    }), { delay: 400 });
     this.ready = false;
   },
   onReady() { this.mapCtx = wx.createMapContext('hospitalMap', this); this.ready = true; this.loadAroundCenter(); },

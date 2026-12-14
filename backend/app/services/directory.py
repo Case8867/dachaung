@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.geo import GCJ02, format_distance, haversine_meters, valid_point
 from app.models import (
     City,
     Doctor,
@@ -176,6 +177,80 @@ def serialize_hospital(
     return data
 
 
+def list_hospital_branches(
+    db: Session,
+    city: str,
+    keyword: str = "",
+    latitude: float | None = None,
+    longitude: float | None = None,
+    limit: int = 100,
+) -> list[dict]:
+    """按具体院区返回可预约目录；距离仅使用已核验 GCJ-02 坐标计算。"""
+    canonical = normalize_city(db, city)
+    stmt = (
+        select(HospitalBranch, Hospital)
+        .join(Hospital, Hospital.id == HospitalBranch.hospital_id)
+        .where(
+            Hospital.city == canonical,
+            Hospital.status == HOSPITAL_ACTIVE,
+            HospitalBranch.service_status == HOSPITAL_ACTIVE,
+        )
+        .order_by(Hospital.name, HospitalBranch.name)
+    )
+    rows = db.execute(stmt).all()
+    query = (keyword or "").strip().casefold()
+    origin_valid = valid_point(latitude, longitude)
+    items: list[dict] = []
+    for branch, hospital in rows:
+        address = branch.address or hospital.address
+        searchable = " ".join(
+            (hospital.name, branch.name, address, branch.district, branch.city or hospital.city)
+        ).casefold()
+        if query and query not in searchable:
+            continue
+        verified = (
+            branch.coordinate_system == GCJ02
+            and branch.coordinate_verified is True
+            and valid_point(branch.latitude, branch.longitude)
+        )
+        item = {
+            "hospitalId": hospital.id,
+            "branchId": branch.id,
+            "hospitalName": hospital.name,
+            "name": hospital.name,
+            "branchName": branch.name,
+            "city": branch.city or hospital.city,
+            "district": branch.district or "",
+            "address": address,
+            "hasVerifiedCoordinates": bool(verified),
+        }
+        if verified:
+            item["latitude"] = branch.latitude
+            item["longitude"] = branch.longitude
+            item["coordinateSystem"] = GCJ02
+            if origin_valid:
+                meters = haversine_meters(
+                    latitude, longitude, branch.latitude, branch.longitude
+                )
+                item["distanceMeters"] = int(round(meters))
+                item["distanceText"] = format_distance(meters)
+                item["distanceType"] = "straight_line"
+        items.append(item)
+
+    if origin_valid:
+        items.sort(
+            key=lambda item: (
+                item.get("distanceMeters") is None,
+                item.get("distanceMeters", float("inf")),
+                item["hospitalName"],
+                item["branchName"],
+            )
+        )
+    else:
+        items.sort(key=lambda item: (item["hospitalName"], item["branchName"]))
+    return items[: max(1, min(int(limit or 100), 200))]
+
+
 def list_hospitals(
     db: Session,
     city: str,
@@ -317,7 +392,12 @@ def list_branches(db: Session, hospital_id: str) -> list[dict]:
 def list_departments(db: Session, branch_id: str) -> list[dict]:
     rows = db.scalars(
         select(HospitalDepartment)
-        .where(HospitalDepartment.branch_id == branch_id)
+        .join(HospitalBranch, HospitalDepartment.branch_id == HospitalBranch.id)
+        .where(
+            HospitalDepartment.branch_id == branch_id,
+            HospitalDepartment.status == HOSPITAL_ACTIVE,
+            HospitalBranch.service_status == HOSPITAL_ACTIVE,
+        )
         .order_by(HospitalDepartment.name)
     ).all()
     return [{"id": row.id, "name": row.name} for row in rows]

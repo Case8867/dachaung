@@ -4,7 +4,7 @@
 - 只返回正式、生效、坐标已核验为 GCJ-02 的院区；
 - 未核验/UNKNOWN/WGS84/BD09 的坐标一律不进入地图；
 - 距离只在用户与医院坐标都有效时计算，返回米，且注明是直线距离；
-- 一个医院只取一个"主院区"作为 Marker，避免同一医院多个点重叠。
+- 每个已核验院区独立作为 Marker；同一家医院的不同院区不可合并。
 """
 
 from __future__ import annotations
@@ -38,6 +38,65 @@ def verified_branches(db: Session, hospital_ids: list[str] | None = None, limit:
     if hospital_ids:
         stmt = stmt.where(HospitalBranch.hospital_id.in_(hospital_ids))
     return db.execute(stmt).all()
+
+
+def branch_location(db: Session, branch_id: str) -> dict | None:
+    """读取明确选择的院区；院区身份始终返回，坐标仅在已核验 GCJ-02 时返回。"""
+    branch = db.get(HospitalBranch, branch_id) if branch_id else None
+    if not branch or branch.service_status != "active":
+        return None
+    hospital = db.get(Hospital, branch.hospital_id)
+    if not hospital or hospital.status != "active":
+        return None
+    result = {
+        "hospitalId": hospital.id,
+        "hospitalName": hospital.name,
+        "branchId": branch.id,
+        "branchName": branch.name,
+        "address": branch.address or hospital.address,
+        "city": branch.city or hospital.city,
+    }
+    if (
+        branch.coordinate_system == GCJ02
+        and branch.coordinate_verified
+        and valid_point(branch.latitude, branch.longitude)
+    ):
+        result.update({
+            "latitude": branch.latitude,
+            "longitude": branch.longitude,
+            "coordinateSystem": GCJ02,
+        })
+    return result
+
+
+def branch_location(db: Session, branch_id: str) -> dict | None:
+    """读取明确选择的院区；坐标仅在 GCJ-02 且已核验时返回。"""
+    branch = db.get(HospitalBranch, branch_id) if branch_id else None
+    if not branch or branch.service_status != "active":
+        return None
+    hospital = db.get(Hospital, branch.hospital_id)
+    if not hospital or hospital.status != "active":
+        return None
+    result = {
+        "hospitalId": hospital.id,
+        "hospitalName": hospital.name,
+        "branchId": branch.id,
+        "branchName": branch.name,
+        "address": branch.address or hospital.address,
+        "city": branch.city or hospital.city,
+    }
+    if (
+        branch.coordinate_system == GCJ02
+        and branch.coordinate_verified
+        and valid_point(branch.latitude, branch.longitude)
+    ):
+        result.update({
+            "latitude": branch.latitude,
+            "longitude": branch.longitude,
+            "coordinateSystem": GCJ02,
+        })
+    return result
+
 
 
 def primary_location(db: Session, hospital_id: str) -> dict | None:
@@ -117,15 +176,11 @@ def map_hospitals(
     )
     rows = db.execute(stmt).all()
 
-    seen: set[str] = set()
     items: list[dict] = []
     origin_ok = valid_point(origin_lat, origin_lng)
     for branch, hospital in rows:
-        if hospital.id in seen:
-            continue
         if not valid_point(branch.latitude, branch.longitude):
             continue
-        seen.add(hospital.id)
         entry = {
             "hospitalId": hospital.id,
             "name": hospital.name,
@@ -150,7 +205,7 @@ def map_hospitals(
         if len(items) >= limit_value:
             break
 
-    truncated = len(rows) > len(items)
+    truncated = len(rows) > limit_value
     return {
         "items": items,
         "total": len(items),

@@ -19,7 +19,14 @@ from app.core.timeutil import parse_local_datetime, require_future
 from app.models import Order, OrderEvent, OrderVersion, Review, User
 from app.models import payment as pay
 from app.models.payment import ASSIGNMENT_DIRECT, ASSIGNMENT_POOL, ProviderAssignment
-from app.services.directory import get_doctor, get_guide, get_hospital, serialize_guide
+from app.services.directory import (
+    get_branch,
+    get_doctor,
+    get_guide,
+    get_hospital,
+    list_departments,
+    serialize_guide,
+)
 from app.services.patients import require_patient
 from app.services.pricing import quote
 from app.core.locks import provider_lock
@@ -152,14 +159,43 @@ def create_order(db: Session, viewer: User, payload) -> Order:
         raise ApiError(409, "套餐价格尚未配置，暂不可下单")
 
     hospital = get_hospital(db, payload.hospital_id) if payload.hospital_id else None
+    selected_branch = (
+        get_branch(db, payload.hospital_branch_id)
+        if payload.hospital_branch_id
+        else None
+    )
+    hospital_branch_id = ""
+    hospital_branch_name = ""
+    if payload.hospital_branch_id and not payload.hospital_id:
+        raise ApiError(422, "选择院区时必须同时提交医院")
     if payload.hospital_id:
         if not hospital or not hospital.get("verified", True):
             raise ApiError(422, "医院不在核验目录中")
-        if payload.department not in hospital.get("departments", []):
-            raise ApiError(422, "科室不属于该医院可预约范围")
         hospital_name = hospital["name"]
-        city = hospital["city"]
         hospital_id = payload.hospital_id
+        if payload.hospital_branch_id:
+            if (
+                not selected_branch
+                or selected_branch.get("hospitalId") != hospital_id
+                or selected_branch.get("serviceStatus") != "active"
+            ):
+                raise ApiError(422, "所选院区不可预约，请重新选择")
+            branch_departments = [
+                item["name"] for item in list_departments(db, selected_branch["id"])
+            ]
+            if payload.department not in branch_departments:
+                raise ApiError(422, "所选科室不属于当前院区")
+            city = selected_branch.get("city") or hospital["city"]
+            hospital_branch_id = selected_branch["id"]
+            hospital_branch_name = selected_branch["name"]
+        else:
+            # 兼容旧客户端：未提交院区 ID 时继续使用目录服务返回的默认院区。
+            if payload.department not in hospital.get("departments", []):
+                raise ApiError(422, "科室不属于该医院可预约范围")
+            city = hospital["city"]
+            hospital_branch_id = hospital.get("branchId", "")
+            fallback_branch = get_branch(db, hospital_branch_id) if hospital_branch_id else None
+            hospital_branch_name = fallback_branch.get("name", "") if fallback_branch else ""
     else:
         if not payload.hospital or not payload.hospital.strip():
             raise ApiError(422, "请填写医院名称")
@@ -171,6 +207,11 @@ def create_order(db: Session, viewer: User, payload) -> Order:
     if payload.doctor_id:
         doctor = get_doctor(db, payload.doctor_id)
         if doctor:
+            if hospital_id and (
+                doctor.get("hospitalId") != hospital_id
+                or doctor.get("department") != payload.department
+            ):
+                raise ApiError(422, "所选医生与医院或科室不匹配")
             doctor_name = doctor["name"]
 
     guide_name = ""
@@ -220,7 +261,11 @@ def create_order(db: Session, viewer: User, payload) -> Order:
     amount_cents = pricing["priceCents"]
     from app.services import map_directory
 
-    hospital_location = map_directory.primary_location(db, hospital_id) or {}
+    hospital_location = (
+        map_directory.branch_location(db, hospital_branch_id)
+        if hospital_branch_id
+        else map_directory.primary_location(db, hospital_id)
+    ) or {}
     order = Order(
         id=new_id("order"),
         owner_id=viewer.id,
@@ -258,7 +303,8 @@ def create_order(db: Session, viewer: User, payload) -> Order:
         hospital_latitude=hospital_location.get("latitude"),
         hospital_longitude=hospital_location.get("longitude"),
         hospital_coordinate_system=hospital_location.get("coordinateSystem", ""),
-        hospital_branch_id=hospital_location.get("branchId", ""),
+        hospital_branch_id=hospital_branch_id or hospital_location.get("branchId", ""),
+        hospital_branch_name=hospital_branch_name or hospital_location.get("branchName", ""),
         status=states.ORDER_WAIT_PROVIDER,
     )
     db.add(order)

@@ -246,3 +246,25 @@ def test_completed_order_requires_confirmation_for_review(client: TestClient, ac
 def test_orders_require_login(client: TestClient):
     assert client.get(f"{BASE}/orders").status_code == 401
     assert client.get(f"{BASE}/orders/available").status_code == 401
+
+
+
+def test_order_persists_the_explicitly_selected_hospital_branch(client: TestClient, actors: dict):
+    order = create_order(
+        client,
+        actors["owner"],
+        hospitalBranchId="hospital_pumch_bj_main",
+    )
+    assert order["hospitalId"] == "hospital_pumch_bj"
+    assert order["hospitalBranchId"] == "hospital_pumch_bj_main"
+    assert order["hospitalBranchName"] == "本部"
+    assert order.get("hospitalLocation") is None
+
+
+def test_order_rejects_branch_that_belongs_to_another_hospital(client: TestClient, actors: dict):
+    response = client.post(
+        f"{BASE}/orders",
+        json=create_payload(hospitalBranchId="hospital_tongren_bj_main"),
+        headers=auth(actors["owner"]),
+    )
+    assert response.status_code == 422, response.text

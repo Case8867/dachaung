@@ -9,7 +9,12 @@ Page({
     const picked = wx.getStorageSync('mapSelectedHospital');
     if (picked && picked.id) {
       wx.removeStorageSync('mapSelectedHospital');
-      ui.open('/pages/form/index?hospitalId=' + encodeURIComponent(picked.id));
+      const query = [
+        'hospitalId=' + encodeURIComponent(picked.hospitalId || picked.id),
+        'branchId=' + encodeURIComponent(picked.branchId || ''),
+        'branchName=' + encodeURIComponent(picked.branchName || ''),
+      ].join('&');
+      ui.open('/pages/form/index?' + query);
     }
   },
   openMap() { ui.open('/pages/hospital-map/index'); },

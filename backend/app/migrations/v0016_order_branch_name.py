@@ -1,0 +1,13 @@
+"""M7.2.9：保存订单创建时明确选择的院区名称（纯增量迁移）。"""
+from app.core.migrations import add_column, has_table, migration
+
+
+@migration("0016_order_branch_name", "订单保存明确选择的院区名称")
+def add_order_branch_name(conn) -> None:
+    if has_table(conn, "orders"):
+        add_column(
+            conn,
+            "orders",
+            "hospital_branch_name",
+            "VARCHAR(64) NOT NULL DEFAULT ''",
+        )

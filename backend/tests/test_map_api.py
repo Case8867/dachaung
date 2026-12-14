@@ -147,3 +147,39 @@ def test_order_snapshot_only_when_verified(client: TestClient):
         assert row.hospital_longitude == 116.4173
         assert row.hospital_coordinate_system == "GCJ02"
         assert row.hospital_branch_id
+
+
+
+def test_branch_picker_only_calculates_distance_for_verified_coordinates(client: TestClient):
+    actors = make_actors([("owner", "usr_branch_picker_distance", "user")])
+    verified_id = seed_branch("hospital_pumch_bj", 39.9123, 116.4173)
+    with SessionLocal() as db:
+        unverified = HospitalBranch(
+            id="hospital_tongren_bj:unverified",
+            hospital_id="hospital_tongren_bj",
+            name="未核验院区",
+            city="北京市",
+            address="测试未核验地址",
+            latitude=39.90,
+            longitude=116.40,
+            coordinate_system="UNKNOWN",
+            coordinate_source="legacy",
+            coordinate_verified=False,
+            service_status="active",
+        )
+        db.add(unverified)
+        db.commit()
+
+    response = client.get(
+        f"{BASE}/directory/hospital-branches",
+        params={"city": "北京市", "latitude": 39.9, "longitude": 116.4},
+        headers=auth(actors["owner"]),
+    )
+    assert response.status_code == 200, response.text
+    rows = response.json()["data"]
+    verified = next(item for item in rows if item["branchId"] == verified_id)
+    unknown = next(item for item in rows if item["branchId"] == "hospital_tongren_bj:unverified")
+    assert verified["distanceText"]
+    assert verified["distanceType"] == "straight_line"
+    assert unknown.get("distanceText") is None
+    assert unknown["hasVerifiedCoordinates"] is False

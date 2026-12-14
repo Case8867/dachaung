@@ -16,6 +16,7 @@ from app.services.directory import (
     list_doctors,
     list_guides,
     list_hospitals,
+    list_hospital_branches,
     recommend_hospitals,
     reverse_city,
     search_directory,
@@ -65,6 +66,21 @@ def directory_hospitals(
         for hospital in hospitals:
             hospital.setdefault("notice", "距离为本地估算，实际院区请以医院信息为准")
     return ok(hospitals)
+
+
+@router.get("/directory/hospital-branches")
+def directory_hospital_branches(
+    city: str = Query(..., min_length=1, max_length=60),
+    q: str = Query(default="", max_length=60),
+    latitude: float | None = Query(default=None),
+    longitude: float | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=200),
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+) -> dict:
+    """医院选择页：每个院区独立返回；q 同时匹配医院、院区和地址。"""
+    _check_coordinate(latitude, longitude)
+    return ok(list_hospital_branches(db, city, q, latitude, longitude, limit))
 
 
 @router.get("/hospitals/map")

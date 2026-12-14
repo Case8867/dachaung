@@ -13,9 +13,16 @@
       <view class="hint"><ui-icon name="shield-check" size="{{17}}"/><text class="hint-copy">绑定家人后可代为预约；健康资料与提醒需要单独授权。</text></view>
     </view>
     <view wx:if="{{step===2}}" class="booking-section">
-      <choice-field label="医院 / 院区" options="{{hospitals}}" value="{{order.hospitalId}}" bindchange="hospital" placeholder="请选择就诊医院"/>
-      <button class="link blue map-entry" bindtap="openMap">在地图上找医院<ui-icon name="arrow-right" tone="blue" size="{{18}}"/></button>
-      <view wx:if="{{!hospitals.length}}" class="muted">当前城市暂无医院目录，请更换城市。</view>
+      <view class="field-label">就诊医院及院区</view>
+      <view class="hospital-picker-field" bindtap="openHospitalPicker">
+        <ui-icon name="hospital" tone="green" size="{{21}}"/>
+        <view class="hospital-picker-content">
+          <text class="{{order.hospital?'text-main':'muted'}}">{{order.hospital?(order.hospital+(order.hospitalBranchName?'（'+order.hospitalBranchName+'）':'')):'请选择医院及院区'}}</text>
+          <text wx:if="{{!order.hospital}}" class="hospital-picker-sub">定位查找附近医院，也可搜索名称或地址</text>
+        </view>
+        <ui-icon name="map-pin" tone="green" size="{{20}}"/>
+        <ui-icon name="chevron-right" size="{{18}}"/>
+      </view>
       <choice-field label="就诊科室" options="{{departments}}" value="{{order.department}}" bindchange="department" placeholder="{{order.hospitalId?'请选择就诊科室':'请先选择医院'}}"/>
       <button class="department-help" bindtap="toggleAdvice" aria-expanded="{{adviceOpen}}"><image class="help-mark" src="/assets/ui/assistant.png"/><text>不知道挂哪科？AI 帮选</text><ui-icon name="{{adviceOpen?'chevron-down':'chevron-right'}}" tone="blue" size="{{18}}"/></button>
       <view wx:if="{{adviceOpen}}" class="department-advice">
@@ -46,7 +53,7 @@
       <textarea class="field notes-field" value="{{order.notes}}" maxlength="500" placeholder="与本次陪诊相关的说明，请勿填写无关隐私" bindinput="notes"/>
     </view>
     <view wx:if="{{step===4}}" class="booking-section"><view class="section-title">就诊安排</view><view class="confirm-hospital">{{order.hospital}}</view><view class="confirm-date">{{date}}<text>{{time}}</text></view><view class="line"></view>
-      <view class="info-row"><text class="info-label">服务对象</text><text class="info-value">{{order.patientName}}</text></view><view class="info-row"><text class="info-label">就诊科室</text><text class="info-value">{{order.department}}</text></view><view wx:if="{{order.doctorName}}" class="info-row"><text class="info-label">就诊医生</text><text class="info-value">{{order.doctorName}}</text></view><view class="info-row"><text class="info-label">陪诊师</text><text class="info-value">{{order.guideName||'平台帮我找'}}</text></view><view class="info-row"><text class="info-label">挂号状态</text><text class="info-value">{{registrationLabel}}</text></view><view wx:if="{{order.departureAddress}}" class="info-row"><text class="info-label">实际出发地</text><text class="info-value">{{order.departureAddress}}</text></view>
+      <view class="info-row"><text class="info-label">服务对象</text><text class="info-value">{{order.patientName}}</text></view><view class="info-row"><text class="info-label">就诊医院及院区</text><text class="info-value">{{order.hospital}} {{order.hospitalBranchName}}</text></view><view class="info-row"><text class="info-label">就诊科室</text><text class="info-value">{{order.department}}</text></view><view wx:if="{{order.doctorName}}" class="info-row"><text class="info-label">就诊医生</text><text class="info-value">{{order.doctorName}}</text></view><view class="info-row"><text class="info-label">陪诊师</text><text class="info-value">{{order.guideName||'平台帮我找'}}</text></view><view class="info-row"><text class="info-label">挂号状态</text><text class="info-value">{{registrationLabel}}</text></view><view wx:if="{{order.departureAddress}}" class="info-row"><text class="info-label">实际出发地</text><text class="info-value">{{order.departureAddress}}</text></view>
       <view class="info-row"><text class="info-label">见面地点</text><text class="info-value">{{meetingText}}</text></view>
       <text class="field-label">套餐内容</text><view class="muted">{{packageContent.length?packageContent:'请返回上一步选择套餐'}}</view>
       <view class="price-summary"><text class="price-label">{{packageName||'未选择套餐'}}</text><text class="price-value">¥{{amountText||'--'}}</text></view>

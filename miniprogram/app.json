@@ -24,7 +24,8 @@
     "pages/location/index",
     "pages/directory/index",
     "pages/hospital-map/index",
-    "pages/chat/index"
+    "pages/chat/index",
+    "pages/hospital-picker/index"
   ],
   "lazyCodeLoading": "requiredComponents",
   "window": {
