@@ -68,37 +68,6 @@ def branch_location(db: Session, branch_id: str) -> dict | None:
         })
     return result
 
-
-def branch_location(db: Session, branch_id: str) -> dict | None:
-    """读取明确选择的院区；坐标仅在 GCJ-02 且已核验时返回。"""
-    branch = db.get(HospitalBranch, branch_id) if branch_id else None
-    if not branch or branch.service_status != "active":
-        return None
-    hospital = db.get(Hospital, branch.hospital_id)
-    if not hospital or hospital.status != "active":
-        return None
-    result = {
-        "hospitalId": hospital.id,
-        "hospitalName": hospital.name,
-        "branchId": branch.id,
-        "branchName": branch.name,
-        "address": branch.address or hospital.address,
-        "city": branch.city or hospital.city,
-    }
-    if (
-        branch.coordinate_system == GCJ02
-        and branch.coordinate_verified
-        and valid_point(branch.latitude, branch.longitude)
-    ):
-        result.update({
-            "latitude": branch.latitude,
-            "longitude": branch.longitude,
-            "coordinateSystem": GCJ02,
-        })
-    return result
-
-
-
 def primary_location(db: Session, hospital_id: str) -> dict | None:
     rows = verified_branches(db, [hospital_id], limit=50)
     if not rows:

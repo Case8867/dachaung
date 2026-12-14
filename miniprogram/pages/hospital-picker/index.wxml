@@ -23,7 +23,7 @@
   </view>
 
   <view class="section-heading">
-    <text>附近医院及院区</text>
+    <text>{{hasLocation?'附近医院及院区':'医院及院区'}}</text>
     <text class="sort-label">{{hasLocation?'按距离排序':'按名称排序'}}</text>
   </view>
 

@@ -4,7 +4,7 @@
 并发下只有第一个事务成功（手册 §21.2）。
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
