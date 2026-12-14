@@ -1,4 +1,7 @@
-"""M7.2.9：保存订单创建时明确选择的院区名称（纯增量迁移）。"""
+"""M7.2.9：保存订单创建时明确选择的院区名称。
+
+历史订单保留空字符串，不回填推测的院区；新订单由后端按 branch_id 写入核验后的院区名称。
+"""
 from app.core.migrations import add_column, has_table, migration
 
 
